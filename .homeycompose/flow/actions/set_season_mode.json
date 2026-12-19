@@ -1,0 +1,41 @@
+{
+  "id": "set_season_mode",
+  "title": {
+    "en": "Set season mode to [[mode]]",
+    "nl": "Zet seizoensmodus op [[mode]]"
+  },
+  "titleFormatted": {
+    "en": "Set season mode to [[mode]]",
+    "nl": "Zet seizoensmodus op [[mode]]"
+  },
+  "hint": {
+    "en": "Switching from Cooling to Heating automatically turns off all opted-in cooling devices.",
+    "nl": "Overschakelen van Koelen naar Verwarmen schakelt automatisch alle gekoppelde koelapparaten uit."
+  },
+  "args": [
+    {
+      "name": "mode",
+      "type": "dropdown",
+      "title": {
+        "en": "Season mode",
+        "nl": "Seizoensmodus"
+      },
+      "values": [
+        {
+          "id": "heat",
+          "label": {
+            "en": "Heating (Winter)",
+            "nl": "Verwarmen (Winter)"
+          }
+        },
+        {
+          "id": "cool",
+          "label": {
+            "en": "Cooling (Summer)",
+            "nl": "Koelen (Zomer)"
+          }
+        }
+      ]
+    }
+  ]
+}

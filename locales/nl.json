@@ -1,0 +1,33 @@
+{
+  "season": {
+    "heat": "Verwarmen (Winter)",
+    "cool": "Koelen (Zomer)"
+  },
+  "pair": {
+    "title": "Virtuele Thermostaat Configureren",
+    "nameLabel": "Naam thermostaat",
+    "namePlaceholder": "bijv. Woonkamer Thermostaat",
+    "nameHint": "Je kunt meerdere virtuele thermostaten in dezelfde Homey-zone aanmaken.",
+    "searchPlaceholder": "Zoek apparaten of zones...",
+    "showAllDevices": "Toon alle Homey-apparaten (inclusief stekkers & schakelaars)",
+    "colDevice": "Apparaat",
+    "colHeat": "Verwarmen",
+    "colCool": "Koelen",
+    "colSensor": "Tempsensor",
+    "createButton": "Virtuele Thermostaat Aanmaken",
+    "saveButton": "Gekoppelde Apparaten Opslaan",
+    "emptyDevices": "Geen apparaten gevonden.",
+    "validationNameRequired": "Vul een naam in voor deze virtuele thermostaat."
+  },
+  "settings": {
+    "title": "Seizoens Virtuele Thermostaat",
+    "seasonTitle": "Globale Seizoensmodus",
+    "seasonSubtitle": "Schakel alle virtuele thermostaten één keer per seizoen. Bij overschakelen van Koelen naar Verwarmen worden alle gekoppelde koelapparaten automatisch uitgeschakeld.",
+    "heatButton": "Verwarmen (Winter)",
+    "coolButton": "Koelen (Zomer)",
+    "thermostatsTitle": "Virtuele Thermostaten",
+    "noThermostats": "Nog geen virtuele thermostaten toegevoegd. Voeg er een toe via Apparaten -> + -> Seizoens Virtuele Thermostaat.",
+    "editDevices": "Apparaten bewerken",
+    "duplicateWarning": "Gekoppeld aan meerdere thermostaten"
+  }
+}

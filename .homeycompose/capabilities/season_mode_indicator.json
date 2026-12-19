@@ -1,0 +1,31 @@
+{
+  "type": "enum",
+  "title": {
+    "en": "Active Season",
+    "nl": "Actief Seizoen"
+  },
+  "desc": {
+    "en": "Current global season mode controlling this virtual thermostat.",
+    "nl": "Huidige globale seizoensmodus die deze virtuele thermostaat aanstuurt."
+  },
+  "values": [
+    {
+      "id": "heat",
+      "title": {
+        "en": "Heating (Winter)",
+        "nl": "Verwarmen (Winter)"
+      }
+    },
+    {
+      "id": "cool",
+      "title": {
+        "en": "Cooling (Summer)",
+        "nl": "Koelen (Zomer)"
+      }
+    }
+  ],
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor",
+  "insights": false
+}

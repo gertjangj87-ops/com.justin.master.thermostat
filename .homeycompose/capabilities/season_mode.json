@@ -1,0 +1,31 @@
+{
+  "type": "enum",
+  "title": {
+    "en": "Season Mode",
+    "nl": "Seizoensmodus"
+  },
+  "desc": {
+    "en": "Switch all virtual thermostats between Heating (Winter) and Cooling (Summer).",
+    "nl": "Schakel alle virtuele thermostaten tussen Verwarmen (Winter) en Koelen (Zomer)."
+  },
+  "values": [
+    {
+      "id": "heat",
+      "title": {
+        "en": "Heating (Winter)",
+        "nl": "Verwarmen (Winter)"
+      }
+    },
+    {
+      "id": "cool",
+      "title": {
+        "en": "Cooling (Summer)",
+        "nl": "Koelen (Zomer)"
+      }
+    }
+  ],
+  "getable": true,
+  "setable": true,
+  "uiComponent": "picker",
+  "insights": false
+}

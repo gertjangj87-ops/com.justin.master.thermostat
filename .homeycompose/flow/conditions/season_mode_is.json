@@ -1,0 +1,37 @@
+{
+  "id": "season_mode_is",
+  "title": {
+    "en": "Season mode !{{is|is not}} [[mode]]",
+    "nl": "Seizoensmodus !{{is|is niet}} [[mode]]"
+  },
+  "titleFormatted": {
+    "en": "Season mode !{{is|is not}} [[mode]]",
+    "nl": "Seizoensmodus !{{is|is niet}} [[mode]]"
+  },
+  "args": [
+    {
+      "name": "mode",
+      "type": "dropdown",
+      "title": {
+        "en": "Season mode",
+        "nl": "Seizoensmodus"
+      },
+      "values": [
+        {
+          "id": "heat",
+          "label": {
+            "en": "Heating (Winter)",
+            "nl": "Verwarmen (Winter)"
+          }
+        },
+        {
+          "id": "cool",
+          "label": {
+            "en": "Cooling (Summer)",
+            "nl": "Koelen (Zomer)"
+          }
+        }
+      ]
+    }
+  ]
+}

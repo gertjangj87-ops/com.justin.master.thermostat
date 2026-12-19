@@ -1,0 +1,33 @@
+{
+  "id": "season_mode_changed",
+  "title": {
+    "en": "Season mode changed",
+    "nl": "Seizoensmodus is veranderd"
+  },
+  "tokens": [
+    {
+      "name": "mode",
+      "type": "string",
+      "title": {
+        "en": "Mode ID",
+        "nl": "Modus-ID"
+      },
+      "example": {
+        "en": "cool",
+        "nl": "cool"
+      }
+    },
+    {
+      "name": "label",
+      "type": "string",
+      "title": {
+        "en": "Mode Name",
+        "nl": "Modusnaam"
+      },
+      "example": {
+        "en": "Cooling (Summer)",
+        "nl": "Koelen (Zomer)"
+      }
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "season": {
+    "heat": "Heating (Winter)",
+    "cool": "Cooling (Summer)"
+  },
+  "pair": {
+    "title": "Configure Virtual Thermostat",
+    "nameLabel": "Thermostat Name",
+    "namePlaceholder": "e.g. Living Room Thermostat",
+    "nameHint": "You can create multiple virtual thermostats in the same Homey zone.",
+    "searchPlaceholder": "Search devices or zones...",
+    "showAllDevices": "Show all Homey devices (including plugs & switches)",
+    "colDevice": "Device",
+    "colHeat": "Heat",
+    "colCool": "Cool",
+    "colSensor": "Temp Sensor",
+    "createButton": "Create Virtual Thermostat",
+    "saveButton": "Save Linked Devices",
+    "emptyDevices": "No matching devices found.",
+    "validationNameRequired": "Please enter a name for this virtual thermostat."
+  },
+  "settings": {
+    "title": "Seasonal Virtual Thermostat",
+    "seasonTitle": "Global Season Mode",
+    "seasonSubtitle": "Switch all virtual thermostats once per season. Switching from Cooling to Heating automatically turns off all opted-in cooling devices.",
+    "heatButton": "Heating (Winter)",
+    "coolButton": "Cooling (Summer)",
+    "thermostatsTitle": "Virtual Thermostats",
+    "noThermostats": "No virtual thermostats added yet. Add one via Devices -> + -> Seasonal Virtual Thermostat.",
+    "editDevices": "Edit Devices",
+    "duplicateWarning": "Assigned to multiple thermostats"
+  }
+}

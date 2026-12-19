@@ -1,0 +1,432 @@
+<style>
+  #vt-pair-root {
+    --primary: #1B5E8A;
+    --heat: #D9532F;
+    --cool: #0E82B5;
+    --sensor: #2E7D5B;
+    --border: #E2E6EC;
+    --bg-muted: #F6F8FA;
+    --text: #1E242B;
+    --text-muted: #626E7C;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.4;
+    padding: 4px 2px 16px;
+  }
+
+  #vt-pair-root * { box-sizing: border-box; }
+
+  #vt-pair-root .vt-section { margin-bottom: 14px; }
+
+  #vt-pair-root label.vt-label {
+    display: block;
+    font-weight: 600;
+    margin-bottom: 6px;
+  }
+
+  #vt-pair-root input[type="text"],
+  #vt-pair-root input[type="search"] {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 14px;
+    background: #FFFFFF;
+    color: var(--text);
+  }
+
+  #vt-pair-root .vt-hint {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-top: 4px;
+  }
+
+  #vt-pair-root .vt-toolbar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  #vt-pair-root .vt-toggle-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+
+  #vt-pair-root .vt-summary-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  #vt-pair-root .vt-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--bg-muted);
+    color: var(--text);
+  }
+
+  #vt-pair-root .vt-pill.heat { background: #FDECE7; color: var(--heat); }
+  #vt-pair-root .vt-pill.cool { background: #E4F4FB; color: var(--cool); }
+  #vt-pair-root .vt-pill.sensor { background: #E6F4EE; color: var(--sensor); }
+
+  #vt-pair-root .vt-zone-group {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin-bottom: 12px;
+    overflow: hidden;
+    background: #FFFFFF;
+  }
+
+  #vt-pair-root .vt-zone-header {
+    background: var(--bg-muted);
+    padding: 8px 12px;
+    font-weight: 600;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--border);
+  }
+
+  #vt-pair-root .vt-device-header-row,
+  #vt-pair-root .vt-device-row {
+    display: grid;
+    grid-template-columns: 1fr 52px 52px 52px;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  #vt-pair-root .vt-device-header-row {
+    padding: 6px 12px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    background: #FAFBFD;
+  }
+
+  #vt-pair-root .vt-device-row:last-child { border-bottom: none; }
+  #vt-pair-root .vt-col-center { text-align: center; }
+  #vt-pair-root .vt-device-name { font-weight: 500; word-break: break-word; }
+  #vt-pair-root .vt-device-meta { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+
+  #vt-pair-root .vt-cap-check { width: 18px; height: 18px; cursor: pointer; }
+  #vt-pair-root .vt-cap-check:disabled { opacity: 0.28; cursor: not-allowed; }
+
+  #vt-pair-root .vt-empty-state {
+    text-align: center;
+    color: var(--text-muted);
+    padding: 20px 12px;
+    border: 1px dashed var(--border);
+    border-radius: 10px;
+    background: #FFFFFF;
+  }
+
+  #vt-pair-root .vt-footer {
+    position: sticky;
+    bottom: 0;
+    background: #FFFFFF;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    margin-top: 12px;
+  }
+
+  #vt-pair-root .vt-btn-primary {
+    width: 100%;
+    padding: 12px 16px;
+    border: none;
+    border-radius: 10px;
+    background: var(--primary);
+    color: #FFFFFF;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  #vt-pair-root .vt-btn-primary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+</style>
+
+<div id="vt-pair-root">
+  <div class="vt-section">
+    <label class="vt-label" for="vtThermostatName">Thermostat Name</label>
+    <input id="vtThermostatName" type="text" placeholder="e.g. Living Room Thermostat" />
+    <div class="vt-hint">You can create multiple virtual thermostats in the same Homey zone.</div>
+  </div>
+
+  <div class="vt-toolbar">
+    <input id="vtSearchInput" type="search" placeholder="Search devices or zones..." />
+    <label class="vt-toggle-row">
+      <input id="vtShowAllToggle" type="checkbox" />
+      <span>Show all Homey devices (including plugs &amp; switches)</span>
+    </label>
+  </div>
+
+  <div class="vt-summary-bar">
+    <span class="vt-pill heat" id="vtHeatCount">0 Heating</span>
+    <span class="vt-pill cool" id="vtCoolCount">0 Cooling</span>
+    <span class="vt-pill sensor" id="vtSensorCount">0 Sensors</span>
+  </div>
+
+  <div id="vtDeviceList">
+    <div class="vt-empty-state">Loading Homey devices...</div>
+  </div>
+
+  <div class="vt-footer">
+    <button id="vtCreateBtn" class="vt-btn-primary" type="button">Create Virtual Thermostat</button>
+  </div>
+</div>
+
+<script type="application/javascript">
+  (function () {
+    var allDevices = [];
+    var selectedHeat = new Set();
+    var selectedCool = new Set();
+    var selectedSensor = new Set();
+    var homeyRef = null;
+    var initialized = false;
+    var hasLoadedContext = false;
+
+    var nameInput = document.getElementById('vtThermostatName');
+    var searchInput = document.getElementById('vtSearchInput');
+    var showAllToggle = document.getElementById('vtShowAllToggle');
+    var deviceListEl = document.getElementById('vtDeviceList');
+    var createBtn = document.getElementById('vtCreateBtn');
+
+    function updateSummary() {
+      document.getElementById('vtHeatCount').textContent = selectedHeat.size + ' Heating';
+      document.getElementById('vtCoolCount').textContent = selectedCool.size + ' Cooling';
+      document.getElementById('vtSensorCount').textContent = selectedSensor.size + ' Sensors';
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function formatCaps(device) {
+      var caps = device.capabilities || [];
+      var tags = [device.class || 'device'];
+      if (caps.indexOf('target_temperature') !== -1) tags.push('target temp');
+      if (caps.indexOf('onoff') !== -1) tags.push('on/off');
+      if (caps.indexOf('thermostat_mode') !== -1) tags.push('mode');
+      if (caps.indexOf('measure_temperature') !== -1) tags.push('temp sensor');
+      return tags.join(' · ');
+    }
+
+    function renderDevices() {
+      var query = (searchInput.value || '').trim().toLowerCase();
+      var showAll = showAllToggle.checked;
+
+      var filtered = allDevices.filter(function (device) {
+        var isSelected = selectedHeat.has(device.id) || selectedCool.has(device.id) || selectedSensor.has(device.id);
+        if (!showAll && !device.isClimateRelevant && !isSelected) {
+          return false;
+        }
+        if (!query) return true;
+        return (
+          String(device.name || '').toLowerCase().indexOf(query) !== -1 ||
+          String(device.zoneName || '').toLowerCase().indexOf(query) !== -1
+        );
+      });
+
+      if (filtered.length === 0) {
+        var emptyMsg = allDevices.length === 0
+          ? 'Homey returned 0 selectable devices.'
+          : 'No matching devices found (' + allDevices.length + ' total in Homey). Try enabling "Show all Homey devices".';
+        deviceListEl.innerHTML = '<div class="vt-empty-state">' + escapeHtml(emptyMsg) + '</div>';
+        return;
+      }
+
+      var byZone = {};
+      filtered.forEach(function (device) {
+        var z = device.zoneName || 'Unassigned';
+        if (!byZone[z]) byZone[z] = [];
+        byZone[z].push(device);
+      });
+
+      var html = '';
+      Object.keys(byZone).sort().forEach(function (zoneName) {
+        html += '<div class="vt-zone-group">';
+        html += '<div class="vt-zone-header">' + escapeHtml(zoneName) + '</div>';
+        html += '<div class="vt-device-header-row"><div>Device</div><div class="vt-col-center">Heat</div><div class="vt-col-center">Cool</div><div class="vt-col-center">Temp</div></div>';
+
+        byZone[zoneName].forEach(function (device) {
+          var caps = device.capabilities || [];
+          var canHeat = caps.indexOf('target_temperature') !== -1;
+          var canCool = caps.indexOf('onoff') !== -1 || caps.indexOf('target_temperature') !== -1;
+          var canSensor = caps.indexOf('measure_temperature') !== -1;
+
+          html += '<div class="vt-device-row">';
+          html += '<div>';
+          html += '<div class="vt-device-name">' + escapeHtml(device.name) + '</div>';
+          html += '<div class="vt-device-meta">' + escapeHtml(formatCaps(device)) + '</div>';
+          html += '</div>';
+
+          html += '<div class="vt-col-center"><input class="vt-cap-check" type="checkbox" data-role="heat" data-id="' + escapeHtml(device.id) + '" '
+            + (selectedHeat.has(device.id) ? 'checked ' : '')
+            + (!canHeat ? 'disabled title="Device has no target_temperature capability" ' : '')
+            + '/></div>';
+
+          html += '<div class="vt-col-center"><input class="vt-cap-check" type="checkbox" data-role="cool" data-id="' + escapeHtml(device.id) + '" '
+            + (selectedCool.has(device.id) ? 'checked ' : '')
+            + (!canCool ? 'disabled title="Device has no onoff or target_temperature capability" ' : '')
+            + '/></div>';
+
+          html += '<div class="vt-col-center"><input class="vt-cap-check" type="checkbox" data-role="sensor" data-id="' + escapeHtml(device.id) + '" '
+            + (selectedSensor.has(device.id) ? 'checked ' : '')
+            + (!canSensor ? 'disabled title="Device has no measure_temperature capability" ' : '')
+            + '/></div>';
+
+          html += '</div>';
+        });
+
+        html += '</div>';
+      });
+
+      deviceListEl.innerHTML = html;
+    }
+
+    function applyContext(ctx) {
+      if (!ctx || !Array.isArray(ctx.devices)) return;
+      hasLoadedContext = true;
+      allDevices = ctx.devices;
+      var hasClimate = allDevices.some(function (d) { return d.isClimateRelevant; });
+      if (allDevices.length > 0 && !hasClimate) {
+        showAllToggle.checked = true;
+      }
+      updateSummary();
+      renderDevices();
+    }
+
+    function emitCompat(HomeyApi, eventName, payload) {
+      return new Promise(function (resolve, reject) {
+        var settled = false;
+        function done(err, res) {
+          if (settled) return;
+          settled = true;
+          if (err) reject(err);
+          else resolve(res);
+        }
+
+        try {
+          var ret = HomeyApi.emit(eventName, payload);
+          if (ret && typeof ret.then === 'function') {
+            ret.then(
+              function (res) { done(null, res); },
+              function (err) { done(err); }
+            );
+          } else {
+            HomeyApi.emit(eventName, payload, done);
+          }
+        } catch (err) {
+          done(err);
+        }
+      });
+    }
+
+    function loadPairContext(HomeyApi) {
+      deviceListEl.innerHTML = '<div class="vt-empty-state">Loading Homey devices...</div>';
+      emitCompat(HomeyApi, 'get_pair_context', {})
+        .then(function (ctx) {
+          if (ctx && Array.isArray(ctx.devices)) {
+            applyContext(ctx);
+          } else if (!hasLoadedContext) {
+            deviceListEl.innerHTML = '<div class="vt-empty-state">No response from Homey yet. <br/><button type="button" id="vtRetryBtn" style="margin-top:8px;padding:6px 12px;">Retry</button></div>';
+            var retryBtn = document.getElementById('vtRetryBtn');
+            if (retryBtn) retryBtn.addEventListener('click', function () { loadPairContext(HomeyApi); });
+          }
+        })
+        .catch(function (err) {
+          deviceListEl.innerHTML = '<div class="vt-empty-state">Failed to load Homey devices: ' + escapeHtml((err && err.message) || String(err)) + '</div>';
+        });
+    }
+
+    deviceListEl.addEventListener('change', function (e) {
+      var target = e.target;
+      if (!target || target.type !== 'checkbox') return;
+      var id = target.getAttribute('data-id');
+      var role = target.getAttribute('data-role');
+      if (!id || !role) return;
+
+      var setRef = role === 'heat' ? selectedHeat : role === 'cool' ? selectedCool : selectedSensor;
+      if (target.checked) setRef.add(id);
+      else setRef.delete(id);
+      updateSummary();
+    });
+
+    searchInput.addEventListener('input', renderDevices);
+    showAllToggle.addEventListener('change', renderDevices);
+
+    createBtn.addEventListener('click', function () {
+      var HomeyApi = homeyRef || (typeof Homey !== 'undefined' ? Homey : window.Homey);
+      var name = (nameInput.value || '').trim();
+      if (!name) {
+        HomeyApi.alert('Please enter a name for this virtual thermostat.');
+        nameInput.focus();
+        return;
+      }
+
+      createBtn.disabled = true;
+      emitCompat(HomeyApi, 'prepare_device', {
+        name: name,
+        bindings: {
+          heatingDeviceIds: Array.from(selectedHeat),
+          coolingDeviceIds: Array.from(selectedCool),
+          sensorDeviceIds: Array.from(selectedSensor),
+        },
+      })
+        .then(function (deviceObj) {
+          return HomeyApi.createDevice(deviceObj);
+        })
+        .then(function () {
+          return HomeyApi.done();
+        })
+        .catch(function (err) {
+          createBtn.disabled = false;
+          HomeyApi.alert((err && err.message) || String(err));
+        });
+    });
+
+    function bootstrap(HomeyApi) {
+      if (initialized || !HomeyApi) return;
+      initialized = true;
+      homeyRef = HomeyApi;
+
+      if (typeof HomeyApi.setTitle === 'function') {
+        try { HomeyApi.setTitle('Configure Virtual Thermostat'); } catch (e) {}
+      }
+      if (typeof HomeyApi.on === 'function') {
+        HomeyApi.on('pair_context', function (ctx) {
+          applyContext(ctx);
+        });
+      }
+
+      loadPairContext(HomeyApi);
+    }
+
+    var detected = typeof Homey !== 'undefined' ? Homey : window.Homey;
+    if (detected && typeof detected.emit === 'function') {
+      bootstrap(detected);
+    } else {
+      window.onHomeyReady = bootstrap;
+    }
+  })();
+</script>

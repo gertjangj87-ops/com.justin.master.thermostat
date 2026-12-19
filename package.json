@@ -1,0 +1,26 @@
+{
+  "name": "com.virtualthermostat.climate",
+  "version": "1.0.0",
+  "description": "Seasonal virtual thermostat for Homey Pro with opt-in heating and cooling device control.",
+  "main": "app.js",
+  "scripts": {
+    "build": "tsc --noEmit && tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "validate": "homey app validate",
+    "compose": "homey app build"
+  },
+  "dependencies": {
+    "homey-api": "^3.21.3"
+  },
+  "devDependencies": {
+    "@types/homey": "npm:homey-apps-sdk-v3-types@^1.8.4",
+    "@types/node": "^20.17.0",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

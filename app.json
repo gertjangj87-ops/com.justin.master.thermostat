@@ -1,0 +1,412 @@
+{
+  "_comment": "This file is generated. Please edit .homeycompose/app.json instead.",
+  "id": "com.virtualthermostat.climate",
+  "version": "1.0.0",
+  "compatibility": ">=5.0.0",
+  "sdk": 3,
+  "platforms": [
+    "local"
+  ],
+  "name": {
+    "en": "Seasonal Virtual Thermostat",
+    "nl": "Seizoens Virtuele Thermostaat"
+  },
+  "description": {
+    "en": "Create virtual thermostats per zone with opt-in heating and cooling devices and a single summer/winter season toggle.",
+    "nl": "Maak virtuele thermostaten per zone met opt-in verwarmings- en koelapparaten en een simpele zomer/winter schakelaar."
+  },
+  "category": [
+    "climate"
+  ],
+  "permissions": [
+    "homey:manager:api"
+  ],
+  "brandColor": "#1B5E8A",
+  "images": {
+    "small": "/assets/images/small.png",
+    "large": "/assets/images/large.png",
+    "xlarge": "/assets/images/xlarge.png"
+  },
+  "author": {
+    "name": "Seasonal Virtual Thermostat"
+  },
+  "api": {
+    "getOverview": {
+      "method": "GET",
+      "path": "/overview"
+    },
+    "setSeasonMode": {
+      "method": "PUT",
+      "path": "/season"
+    },
+    "updateThermostatBindings": {
+      "method": "PUT",
+      "path": "/thermostats/:deviceId/bindings"
+    }
+  },
+  "flow": {
+    "triggers": [
+      {
+        "id": "season_mode_changed",
+        "title": {
+          "en": "Season mode changed",
+          "nl": "Seizoensmodus is veranderd"
+        },
+        "tokens": [
+          {
+            "name": "mode",
+            "type": "string",
+            "title": {
+              "en": "Mode ID",
+              "nl": "Modus-ID"
+            },
+            "example": {
+              "en": "cool",
+              "nl": "cool"
+            }
+          },
+          {
+            "name": "label",
+            "type": "string",
+            "title": {
+              "en": "Mode Name",
+              "nl": "Modusnaam"
+            },
+            "example": {
+              "en": "Cooling (Summer)",
+              "nl": "Koelen (Zomer)"
+            }
+          }
+        ]
+      }
+    ],
+    "conditions": [
+      {
+        "id": "season_mode_is",
+        "title": {
+          "en": "Season mode !{{is|is not}} [[mode]]",
+          "nl": "Seizoensmodus !{{is|is niet}} [[mode]]"
+        },
+        "titleFormatted": {
+          "en": "Season mode !{{is|is not}} [[mode]]",
+          "nl": "Seizoensmodus !{{is|is niet}} [[mode]]"
+        },
+        "args": [
+          {
+            "name": "mode",
+            "type": "dropdown",
+            "title": {
+              "en": "Season mode",
+              "nl": "Seizoensmodus"
+            },
+            "values": [
+              {
+                "id": "heat",
+                "label": {
+                  "en": "Heating (Winter)",
+                  "nl": "Verwarmen (Winter)"
+                }
+              },
+              {
+                "id": "cool",
+                "label": {
+                  "en": "Cooling (Summer)",
+                  "nl": "Koelen (Zomer)"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "actions": [
+      {
+        "id": "set_season_mode",
+        "title": {
+          "en": "Set season mode to [[mode]]",
+          "nl": "Zet seizoensmodus op [[mode]]"
+        },
+        "titleFormatted": {
+          "en": "Set season mode to [[mode]]",
+          "nl": "Zet seizoensmodus op [[mode]]"
+        },
+        "hint": {
+          "en": "Switching from Cooling to Heating automatically turns off all opted-in cooling devices.",
+          "nl": "Overschakelen van Koelen naar Verwarmen schakelt automatisch alle gekoppelde koelapparaten uit."
+        },
+        "args": [
+          {
+            "name": "mode",
+            "type": "dropdown",
+            "title": {
+              "en": "Season mode",
+              "nl": "Seizoensmodus"
+            },
+            "values": [
+              {
+                "id": "heat",
+                "label": {
+                  "en": "Heating (Winter)",
+                  "nl": "Verwarmen (Winter)"
+                }
+              },
+              {
+                "id": "cool",
+                "label": {
+                  "en": "Cooling (Summer)",
+                  "nl": "Koelen (Zomer)"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "drivers": [
+    {
+      "name": {
+        "en": "Season Switch (Global)",
+        "nl": "Seizoensschakelaar (Globaal)"
+      },
+      "class": "other",
+      "capabilities": [
+        "season_mode"
+      ],
+      "platforms": [
+        "local"
+      ],
+      "connectivity": [],
+      "images": {
+        "small": "/drivers/season-switch/assets/images/small.png",
+        "large": "/drivers/season-switch/assets/images/large.png",
+        "xlarge": "/drivers/season-switch/assets/images/xlarge.png"
+      },
+      "pair": [
+        {
+          "id": "list_devices",
+          "template": "list_devices",
+          "navigation": {
+            "next": "add_devices"
+          }
+        },
+        {
+          "id": "add_devices",
+          "template": "add_devices"
+        }
+      ],
+      "id": "season-switch"
+    },
+    {
+      "name": {
+        "en": "Virtual Thermostat",
+        "nl": "Virtuele Thermostaat"
+      },
+      "class": "thermostat",
+      "capabilities": [
+        "target_temperature",
+        "measure_temperature",
+        "onoff",
+        "season_mode_indicator"
+      ],
+      "capabilitiesOptions": {
+        "target_temperature": {
+          "min": 5,
+          "max": 35,
+          "step": 0.5
+        },
+        "onoff": {
+          "title": {
+            "en": "Cooling Power",
+            "nl": "Koeling Aan/Uit"
+          }
+        }
+      },
+      "platforms": [
+        "local"
+      ],
+      "connectivity": [],
+      "images": {
+        "small": "/drivers/virtual-thermostat/assets/images/small.png",
+        "large": "/drivers/virtual-thermostat/assets/images/large.png",
+        "xlarge": "/drivers/virtual-thermostat/assets/images/xlarge.png"
+      },
+      "pair": [
+        {
+          "id": "configure"
+        }
+      ],
+      "repair": [
+        {
+          "id": "configure"
+        }
+      ],
+      "settings": [
+        {
+          "type": "group",
+          "label": {
+            "en": "Temperature Dial Range",
+            "nl": "Temperatuurbereik"
+          },
+          "children": [
+            {
+              "id": "minTemperature",
+              "type": "number",
+              "label": {
+                "en": "Minimum Temperature (°C)",
+                "nl": "Minimumtemperatuur (°C)"
+              },
+              "value": 5,
+              "min": 0,
+              "max": 30,
+              "step": 0.5
+            },
+            {
+              "id": "maxTemperature",
+              "type": "number",
+              "label": {
+                "en": "Maximum Temperature (°C)",
+                "nl": "Maximumtemperatuur (°C)"
+              },
+              "value": 35,
+              "min": 10,
+              "max": 45,
+              "step": 0.5
+            },
+            {
+              "id": "temperatureStep",
+              "type": "number",
+              "label": {
+                "en": "Temperature Step (°C)",
+                "nl": "Temperatuurstap (°C)"
+              },
+              "value": 0.5,
+              "min": 0.1,
+              "max": 2,
+              "step": 0.1
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "label": {
+            "en": "Command Dispatch & Cooling Control",
+            "nl": "Aansturing & Koelregeling"
+          },
+          "children": [
+            {
+              "id": "autoCoolingOff",
+              "type": "checkbox",
+              "label": {
+                "en": "Automatic Cooling On/Off",
+                "nl": "Automatisch Koeling Aan/Uit"
+              },
+              "hint": {
+                "en": "In Cooling mode, automatically turn cooling devices off when room temperature reaches target, and on when room temperature rises above target.",
+                "nl": "Schakelt in Koelmodus de koelapparaten automatisch uit zodra de kamertemperatuur op doeltemperatuur is, en weer aan als het te warm wordt."
+              },
+              "value": true
+            },
+            {
+              "id": "coolingHysteresis",
+              "type": "number",
+              "label": {
+                "en": "Cooling Hysteresis (°C)",
+                "nl": "Koelhysterese (°C)"
+              },
+              "hint": {
+                "en": "Deadband around target temperature to prevent frequent on/off cycling (set 0 for immediate shutoff at target).",
+                "nl": "Speling rondom de doeltemperatuur om vaak in- en uitschakelen te voorkomen (zet op 0 voor direct uitschakelen op doeltemperatuur)."
+              },
+              "value": 0.5,
+              "min": 0,
+              "max": 3,
+              "step": 0.1
+            },
+            {
+              "id": "debounceMs",
+              "type": "number",
+              "label": {
+                "en": "Dial Debounce Delay (ms)",
+                "nl": "Vertraging bij verstellen (ms)"
+              },
+              "hint": {
+                "en": "Waits briefly while adjusting the temperature dial before sending commands to linked devices.",
+                "nl": "Wacht kort tijdens het draaien aan de temperatuur voordat commando's naar gekoppelde apparaten worden gestuurd."
+              },
+              "value": 400,
+              "min": 0,
+              "max": 3000,
+              "step": 50
+            }
+          ]
+        }
+      ],
+      "id": "virtual-thermostat"
+    }
+  ],
+  "capabilities": {
+    "season_mode": {
+      "type": "enum",
+      "title": {
+        "en": "Season Mode",
+        "nl": "Seizoensmodus"
+      },
+      "desc": {
+        "en": "Switch all virtual thermostats between Heating (Winter) and Cooling (Summer).",
+        "nl": "Schakel alle virtuele thermostaten tussen Verwarmen (Winter) en Koelen (Zomer)."
+      },
+      "values": [
+        {
+          "id": "heat",
+          "title": {
+            "en": "Heating (Winter)",
+            "nl": "Verwarmen (Winter)"
+          }
+        },
+        {
+          "id": "cool",
+          "title": {
+            "en": "Cooling (Summer)",
+            "nl": "Koelen (Zomer)"
+          }
+        }
+      ],
+      "getable": true,
+      "setable": true,
+      "uiComponent": "picker",
+      "insights": false
+    },
+    "season_mode_indicator": {
+      "type": "enum",
+      "title": {
+        "en": "Active Season",
+        "nl": "Actief Seizoen"
+      },
+      "desc": {
+        "en": "Current global season mode controlling this virtual thermostat.",
+        "nl": "Huidige globale seizoensmodus die deze virtuele thermostaat aanstuurt."
+      },
+      "values": [
+        {
+          "id": "heat",
+          "title": {
+            "en": "Heating (Winter)",
+            "nl": "Verwarmen (Winter)"
+          }
+        },
+        {
+          "id": "cool",
+          "title": {
+            "en": "Cooling (Summer)",
+            "nl": "Koelen (Zomer)"
+          }
+        }
+      ],
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": false
+    }
+  }
+}

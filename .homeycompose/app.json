@@ -1,0 +1,46 @@
+{
+  "id": "com.virtualthermostat.climate",
+  "version": "1.0.0",
+  "compatibility": ">=5.0.0",
+  "sdk": 3,
+  "platforms": [
+    "local"
+  ],
+  "name": {
+    "en": "Seasonal Virtual Thermostat",
+    "nl": "Seizoens Virtuele Thermostaat"
+  },
+  "description": {
+    "en": "Create virtual thermostats per zone with opt-in heating and cooling devices and a single summer/winter season toggle.",
+    "nl": "Maak virtuele thermostaten per zone met opt-in verwarmings- en koelapparaten en een simpele zomer/winter schakelaar."
+  },
+  "category": [
+    "climate"
+  ],
+  "permissions": [
+    "homey:manager:api"
+  ],
+  "brandColor": "#1B5E8A",
+  "images": {
+    "small": "/assets/images/small.png",
+    "large": "/assets/images/large.png",
+    "xlarge": "/assets/images/xlarge.png"
+  },
+  "author": {
+    "name": "Seasonal Virtual Thermostat"
+  },
+  "api": {
+    "getOverview": {
+      "method": "GET",
+      "path": "/overview"
+    },
+    "setSeasonMode": {
+      "method": "PUT",
+      "path": "/season"
+    },
+    "updateThermostatBindings": {
+      "method": "PUT",
+      "path": "/thermostats/:deviceId/bindings"
+    }
+  }
+}
