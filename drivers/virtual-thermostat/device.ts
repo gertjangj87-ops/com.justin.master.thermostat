@@ -6,6 +6,7 @@ import {
 import { CapabilitySubscriptionHandle } from '../../lib/HomeyApiService';
 import {
   calculateAverageTemperature,
+  clampTargetTemperature,
   evaluateCoolingDemand,
   sanitizeBindings,
   shouldAcceptExternalTargetTemp,
@@ -38,10 +39,27 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
   private sensorReadings: Map<string, number> = new Map();
   private targetTempDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private lastOutgoingTempDispatchMs = 0;
+  private sensorSetupGen = 0;
+  private targetTempSetupGen = 0;
   private isDestroyed = false;
 
   private getApp(): SeasonalThermostatAppContract {
     return this.homey.app as unknown as SeasonalThermostatAppContract;
+  }
+
+  private translate(key: string, fallback: string): string {
+    const translated = this.homey.__(key);
+    return translated && translated !== key ? translated : fallback;
+  }
+
+  private buildSelfExcludeIds(extraExcludeIds?: Set<string>): Set<string> {
+    const exclude = new Set<string>(extraExcludeIds);
+    exclude.add(this.getThermostatId());
+    if (typeof this.getId === 'function') {
+      const homeyId = this.getId();
+      if (homeyId) exclude.add(homeyId);
+    }
+    return exclude;
   }
 
   public getThermostatId(): string {
@@ -62,7 +80,7 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
     this.log(`VirtualThermostatDevice "${this.getName()}" initializing...`);
 
     const storedBindings = this.getStoreValue('bindings') as Partial<ThermostatBindings> | undefined;
-    this.bindings = sanitizeBindings(storedBindings, new Set([this.getThermostatId()]));
+    this.bindings = sanitizeBindings(storedBindings, this.buildSelfExcludeIds());
 
     await this.applyDialOptionsFromSettings(this.getSettings() as ThermostatDeviceSettings);
 
@@ -84,6 +102,14 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
 
     this.registerCapabilityListener('onoff', async (value: boolean) => {
       const seasonMode = app.getSeasonMode();
+      if (seasonMode !== 'cool') {
+        throw new Error(
+          this.translate(
+            'errors.coolingPowerHeatingMode',
+            'Cooling power can only be toggled in Cooling (Summer) mode.',
+          ),
+        );
+      }
       await app.controller.applyOnOff(seasonMode, this.bindings, value);
     });
 
@@ -104,15 +130,44 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
     await this.applyDialOptionsFromSettings(event.newSettings);
 
     if (
+      event.changedKeys.includes('minTemperature') ||
+      event.changedKeys.includes('maxTemperature') ||
+      event.changedKeys.includes('temperatureStep')
+    ) {
+      const currentTarget = this.getCapabilityValue('target_temperature');
+      if (typeof currentTarget === 'number' && Number.isFinite(currentTarget)) {
+        const clamped = this.clampToDialSettings(currentTarget, event.newSettings);
+        if (clamped !== currentTarget && this.hasCapability('target_temperature')) {
+          await this.setCapabilityValue('target_temperature', clamped).catch(this.error);
+        }
+      }
+    }
+
+    if (
       event.changedKeys.includes('autoCoolingOff') ||
       event.changedKeys.includes('coolingHysteresis')
     ) {
-      await this.evaluateAndApplyCoolingDemand(false);
+      await this.evaluateAndApplyCoolingDemand(false, undefined, event.newSettings);
     }
   }
 
-  public async updateBindings(newBindings: Partial<ThermostatBindings>): Promise<ThermostatBindings> {
-    const sanitized = sanitizeBindings(newBindings, new Set([this.getThermostatId()]));
+  public async updateBindings(
+    newBindings: Partial<ThermostatBindings>,
+    extraExcludeIds?: Set<string>,
+  ): Promise<ThermostatBindings> {
+    const merged: ThermostatBindings = {
+      heatingDeviceIds: newBindings.heatingDeviceIds !== undefined
+        ? newBindings.heatingDeviceIds
+        : this.bindings.heatingDeviceIds,
+      coolingDeviceIds: newBindings.coolingDeviceIds !== undefined
+        ? newBindings.coolingDeviceIds
+        : this.bindings.coolingDeviceIds,
+      sensorDeviceIds: newBindings.sensorDeviceIds !== undefined
+        ? newBindings.sensorDeviceIds
+        : this.bindings.sensorDeviceIds,
+    };
+
+    const sanitized = sanitizeBindings(merged, this.buildSelfExcludeIds(extraExcludeIds));
     this.bindings = sanitized;
     await this.setStoreValue('bindings', sanitized);
     this.log(`Updated bindings for "${this.getName()}":`, JSON.stringify(sanitized));
@@ -148,7 +203,7 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
 
   private scheduleTargetTemperatureDispatch(value: number): void {
     if (this.targetTempDebounceTimer) {
-      clearTimeout(this.targetTempDebounceTimer);
+      this.homey.clearTimeout(this.targetTempDebounceTimer);
       this.targetTempDebounceTimer = null;
     }
 
@@ -160,12 +215,20 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
       if (this.isDestroyed) return;
       const app = this.getApp();
       const seasonMode = app.getSeasonMode();
+      const currentSettings = this.getSettings() as ThermostatDeviceSettings;
+
+      if (
+        seasonMode === 'cool' &&
+        currentSettings.autoCoolingOff !== false &&
+        this.bindings.coolingDeviceIds.length > 0
+      ) {
+        await this.evaluateAndApplyCoolingDemand(true, value, currentSettings);
+        return;
+      }
+
       this.lastOutgoingTempDispatchMs = Date.now();
       await app.controller.applyTargetTemperature(seasonMode, this.bindings, value);
-
-      if (seasonMode === 'cool') {
-        await this.evaluateAndApplyCoolingDemand(true, value);
-      }
+      this.lastOutgoingTempDispatchMs = Date.now();
     };
 
     if (delayMs === 0) {
@@ -173,10 +236,20 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
       return;
     }
 
-    this.targetTempDebounceTimer = setTimeout(() => {
+    this.targetTempDebounceTimer = this.homey.setTimeout(() => {
       this.targetTempDebounceTimer = null;
       void execute().catch(this.error);
     }, delayMs);
+  }
+
+  private clampToDialSettings(value: number, settings?: ThermostatDeviceSettings): number {
+    const effective = settings ?? (this.getSettings() as ThermostatDeviceSettings);
+    const min = typeof effective.minTemperature === 'number' ? effective.minTemperature : 5;
+    const max = typeof effective.maxTemperature === 'number' ? effective.maxTemperature : 35;
+    const step = typeof effective.temperatureStep === 'number' && effective.temperatureStep > 0
+      ? effective.temperatureStep
+      : 0.5;
+    return clampTargetTemperature(value, { min, max, step });
   }
 
   private async applyDialOptionsFromSettings(settings: ThermostatDeviceSettings): Promise<void> {
@@ -203,6 +276,7 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
    * to linked heating/cooling devices that report room temperature.
    */
   private async setupTemperatureSensors(): Promise<void> {
+    const gen = ++this.sensorSetupGen;
     this.destroyHandles(this.sensorSubscriptions);
     this.sensorSubscriptions = [];
     this.sensorReadings.clear();
@@ -217,6 +291,9 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
       ]));
 
     if (sourceIds.length === 0) {
+      if (this.hasCapability('measure_temperature') && this.getCapabilityValue('measure_temperature') !== null) {
+        await this.setCapabilityValue('measure_temperature', null).catch(this.error);
+      }
       return;
     }
 
@@ -228,7 +305,7 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
           deviceId,
           'measure_temperature',
           (value) => {
-            if (this.isDestroyed) return;
+            if (this.isDestroyed || gen !== this.sensorSetupGen) return;
             if (typeof value === 'number' && Number.isFinite(value)) {
               this.sensorReadings.set(deviceId, value);
               void this.updateMeasuredTemperature();
@@ -238,7 +315,7 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
 
         if (!subscription) return;
 
-        if (this.isDestroyed) {
+        if (this.isDestroyed || gen !== this.sensorSetupGen) {
           subscription.handle.destroy();
           return;
         }
@@ -251,15 +328,16 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
       }),
     );
 
+    if (this.isDestroyed || gen !== this.sensorSetupGen) return;
     await this.updateMeasuredTemperature();
   }
 
   /**
-   * Two-way `target_temperature` synchronization with the leading underlying thermostat device.
-   * Prefers devices from the currently active season; falls back to the other opted-in devices
-   * if the active cooling devices are on/off-only (e.g. Airco switches paired with a room thermostat).
+   * Two-way `target_temperature` synchronization with underlying thermostat devices
+   * for the currently active season only (never crossing between heating and cooling devices).
    */
   private async setupLeadingTargetTempSync(): Promise<void> {
+    const gen = ++this.targetTempSetupGen;
     this.destroyHandles(this.targetTempSubscriptions);
     this.targetTempSubscriptions = [];
 
@@ -268,59 +346,53 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
     const app = this.getApp();
     const seasonMode = app.getSeasonMode();
 
-    const primaryIds = seasonMode === 'cool'
+    const activeIds = seasonMode === 'cool'
       ? this.bindings.coolingDeviceIds
       : this.bindings.heatingDeviceIds;
-    const fallbackIds = seasonMode === 'cool'
-      ? [...this.bindings.heatingDeviceIds, ...this.bindings.sensorDeviceIds]
-      : [...this.bindings.coolingDeviceIds, ...this.bindings.sensorDeviceIds];
+
+    const uniqueIds = Array.from(new Set(activeIds));
+    if (uniqueIds.length === 0) {
+      return;
+    }
 
     const apiService = app.homeyApiService;
     let syncedInitial = false;
 
-    const tryBindCandidates = async (candidateIds: string[]): Promise<number> => {
-      let boundCount = 0;
-      const uniqueIds = Array.from(new Set(candidateIds));
-
-      for (const deviceId of uniqueIds) {
-        const subscription = await apiService.subscribeToCapability(
-          deviceId,
-          'target_temperature',
-          (incomingValue) => {
-            if (this.isDestroyed) return;
-            void this.handleExternalTargetTempChange(deviceId, incomingValue);
-          },
-        );
-
-        if (!subscription) continue;
-
-        if (this.isDestroyed) {
-          subscription.handle.destroy();
-          return boundCount;
-        }
-
-        this.targetTempSubscriptions.push(subscription.handle);
-        boundCount += 1;
-
-        if (
-          !syncedInitial &&
-          typeof subscription.currentValue === 'number' &&
-          Number.isFinite(subscription.currentValue)
-        ) {
-          syncedInitial = true;
-          const currentVirtual = this.getCapabilityValue('target_temperature');
-          if (currentVirtual !== subscription.currentValue && this.hasCapability('target_temperature')) {
-            await this.setCapabilityValue('target_temperature', subscription.currentValue).catch(this.error);
-          }
-        }
+    for (const deviceId of uniqueIds) {
+      if (this.isDestroyed || gen !== this.targetTempSetupGen) {
+        return;
       }
 
-      return boundCount;
-    };
+      const subscription = await apiService.subscribeToCapability(
+        deviceId,
+        'target_temperature',
+        (incomingValue) => {
+          if (this.isDestroyed || gen !== this.targetTempSetupGen) return;
+          void this.handleExternalTargetTempChange(deviceId, incomingValue);
+        },
+      );
 
-    const primaryBound = await tryBindCandidates(primaryIds);
-    if (primaryBound === 0 && fallbackIds.length > 0) {
-      await tryBindCandidates(fallbackIds);
+      if (!subscription) continue;
+
+      if (this.isDestroyed || gen !== this.targetTempSetupGen) {
+        subscription.handle.destroy();
+        return;
+      }
+
+      this.targetTempSubscriptions.push(subscription.handle);
+
+      if (
+        !syncedInitial &&
+        typeof subscription.currentValue === 'number' &&
+        Number.isFinite(subscription.currentValue)
+      ) {
+        syncedInitial = true;
+        const clamped = this.clampToDialSettings(subscription.currentValue);
+        const currentVirtual = this.getCapabilityValue('target_temperature');
+        if (currentVirtual !== clamped && this.hasCapability('target_temperature')) {
+          await this.setCapabilityValue('target_temperature', clamped).catch(this.error);
+        }
+      }
     }
   }
 
@@ -338,7 +410,11 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
       return;
     }
 
-    const nextTemp = incomingValue as number;
+    const nextTemp = this.clampToDialSettings(incomingValue as number);
+    if (typeof currentVirtual === 'number' && Math.abs(nextTemp - currentVirtual) < 0.01) {
+      return;
+    }
+
     this.log(
       `Syncing external target_temperature=${nextTemp}°C from physical device ${deviceId} to "${this.getName()}"`,
     );
@@ -370,6 +446,7 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
   private async evaluateAndApplyCoolingDemand(
     forceDispatch: boolean,
     targetOverride?: number,
+    settingsOverride?: ThermostatDeviceSettings,
   ): Promise<void> {
     if (this.isDestroyed) return;
 
@@ -377,7 +454,7 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
     if (app.getSeasonMode() !== 'cool') return;
     if (this.bindings.coolingDeviceIds.length === 0) return;
 
-    const settings = this.getSettings() as ThermostatDeviceSettings;
+    const settings = settingsOverride ?? (this.getSettings() as ThermostatDeviceSettings);
     if (settings.autoCoolingOff === false) return;
 
     const measured = this.getCapabilityValue('measure_temperature');
@@ -388,17 +465,23 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
       ? settings.coolingHysteresis
       : DEFAULT_COOLING_HYSTERESIS;
 
-    const decision = evaluateCoolingDemand(
-      typeof measured === 'number' ? measured : null,
-      typeof target === 'number' ? target : null,
-      hysteresis,
-    );
+    const measuredNum = typeof measured === 'number' && Number.isFinite(measured) ? measured : null;
+    const targetNum = typeof target === 'number' && Number.isFinite(target) ? target : null;
+
+    const decision = evaluateCoolingDemand(measuredNum, targetNum, hysteresis);
+    const currentlyOn = Boolean(this.getCapabilityValue('onoff'));
 
     if (decision === 'hold') {
+      // If user explicitly changed target_temperature while cooling is already on (or no room
+      // temperature sensor is available), still forward the updated target temperature.
+      if (forceDispatch && targetNum !== null && (currentlyOn || measuredNum === null)) {
+        this.lastOutgoingTempDispatchMs = Date.now();
+        await app.controller.applyTargetTemperature('cool', this.bindings, targetNum);
+        this.lastOutgoingTempDispatchMs = Date.now();
+      }
       return;
     }
 
-    const currentlyOn = Boolean(this.getCapabilityValue('onoff'));
     const shouldBeOn = decision === 'turn_on';
 
     if (!forceDispatch && currentlyOn === shouldBeOn) {
@@ -409,14 +492,21 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
       `Cooling demand for "${this.getName()}": measured=${String(measured)}°C, target=${String(target)}°C, hysteresis=${hysteresis}°C -> ${decision}`,
     );
 
-    await app.controller.applyOnOff('cool', this.bindings, shouldBeOn);
-
-    if (shouldBeOn && typeof target === 'number') {
+    if (shouldBeOn) {
       this.lastOutgoingTempDispatchMs = Date.now();
-      await app.controller.applyTargetTemperature('cool', this.bindings, target);
+    }
+    const results = await app.controller.applyCoolingState(this.bindings, {
+      on: shouldBeOn,
+      targetTemperature: shouldBeOn && targetNum !== null ? targetNum : undefined,
+    });
+    if (shouldBeOn) {
+      this.lastOutgoingTempDispatchMs = Date.now();
     }
 
-    if (this.hasCapability('onoff') && currentlyOn !== shouldBeOn) {
+    const onOffResults = results.filter((r) => r.capabilityId === 'onoff');
+    const onOffSucceeded = onOffResults.length === 0 || onOffResults.some((r) => r.success);
+
+    if (onOffSucceeded && this.hasCapability('onoff') && currentlyOn !== shouldBeOn) {
       await this.setCapabilityValue('onoff', shouldBeOn).catch(this.error);
     }
   }
@@ -433,8 +523,10 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
 
   private cleanupResources(): void {
     this.isDestroyed = true;
+    this.sensorSetupGen += 1;
+    this.targetTempSetupGen += 1;
     if (this.targetTempDebounceTimer) {
-      clearTimeout(this.targetTempDebounceTimer);
+      this.homey.clearTimeout(this.targetTempDebounceTimer);
       this.targetTempDebounceTimer = null;
     }
     this.destroyHandles(this.sensorSubscriptions);

@@ -17,6 +17,11 @@ class VirtualThermostatDriver extends Homey.Driver {
     return this.homey.app as unknown as SeasonalThermostatAppContract;
   }
 
+  private translate(key: string, fallback: string): string {
+    const translated = this.homey.__(key);
+    return translated && translated !== key ? translated : fallback;
+  }
+
   public async onPair(session: PairSession): Promise<void> {
     this.log('VirtualThermostatDriver onPair started');
     const app = this.getApp();
@@ -41,14 +46,6 @@ class VirtualThermostatDriver extends Homey.Driver {
 
     session.setHandler('showView', async (viewId: string) => {
       this.log(`Pair view shown: ${viewId}`);
-      if (viewId === 'configure') {
-        try {
-          const ctx = await buildPairContext();
-          await session.emit('pair_context', ctx);
-        } catch (err) {
-          this.error('Failed to emit pair_context on showView:', err);
-        }
-      }
     });
 
     session.setHandler('get_pair_context', async () => {
@@ -61,10 +58,19 @@ class VirtualThermostatDriver extends Homey.Driver {
       async (payload: { name?: string; bindings?: Partial<ThermostatBindings> }) => {
         const name = (payload?.name || '').trim();
         if (!name) {
-          throw new Error(this.homey.__('pair.validationNameRequired') || 'Please enter a thermostat name.');
+          throw new Error(
+            this.translate('pair.validationNameRequired', 'Please enter a thermostat name.'),
+          );
         }
 
-        const bindings = sanitizeBindings(payload?.bindings);
+        let ownIds = new Set<string>();
+        try {
+          ownIds = await app.homeyApiService.getOwnDeviceIds();
+        } catch (err) {
+          this.error('Could not fetch own-app device IDs during pairing:', err);
+        }
+
+        const bindings = sanitizeBindings(payload?.bindings, ownIds);
         const id = crypto.randomUUID();
         this.log(`Prepared virtual thermostat "${name}" (${id})`, JSON.stringify(bindings));
 
@@ -98,14 +104,6 @@ class VirtualThermostatDriver extends Homey.Driver {
 
     session.setHandler('showView', async (viewId: string) => {
       this.log(`Repair view shown: ${viewId}`);
-      if (viewId === 'configure') {
-        try {
-          const ctx = await buildRepairContext();
-          await session.emit('repair_context', ctx);
-        } catch (err) {
-          this.error('Failed to emit repair_context on showView:', err);
-        }
-      }
     });
 
     session.setHandler('get_repair_context', async () => {
@@ -116,7 +114,10 @@ class VirtualThermostatDriver extends Homey.Driver {
     session.setHandler(
       'save_bindings',
       async (payload: { bindings?: Partial<ThermostatBindings> }) => {
-        const updated = await thermostat.updateBindings(payload?.bindings || {});
+        const updated = await app.updateThermostatBindings(
+          thermostat.getThermostatId(),
+          payload?.bindings || {},
+        );
         return { bindings: updated };
       },
     );

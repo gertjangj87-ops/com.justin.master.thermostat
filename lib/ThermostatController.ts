@@ -25,14 +25,20 @@ export const CLIMATE_CAPABILITIES = [
   'measure_temperature',
 ];
 
-export const APP_DRIVER_URI_PREFIX = 'homey:app:com.virtualthermostat.climate';
+const SELECTABLE_CAPABILITIES = [
+  'target_temperature',
+  'onoff',
+  'measure_temperature',
+];
 
 const CLIMATE_NAME_PATTERN = /(airco|air\s*con|thermost|heater|verwarm|kachel|radiator|heat\s*pump|warmtepomp|koel|klimaat|climate|hvac)/i;
+const FLOAT_EPSILON = 1e-9;
 
 /**
  * Determine if a Homey device is climate-relevant by default in the opt-in picker.
- * Matches climate classes, base/sub-capabilities (e.g. `target_temperature.heating`),
- * and common English/Dutch climate device names (e.g. `Airco ...`).
+ * Matches climate classes, supported climate capabilities, and common English/Dutch
+ * climate device names — only when the device exposes at least one selectable capability
+ * (`target_temperature`, `onoff`, or `measure_temperature`).
  * Users can still toggle "Show all devices" to select any other device.
  */
 export function isClimateRelevantDevice(
@@ -40,14 +46,14 @@ export function isClimateRelevantDevice(
   capabilities: string[],
   deviceName = '',
 ): boolean {
+  const hasSelectableCapability = capabilities.some((cap) => SELECTABLE_CAPABILITIES.includes(cap));
+  if (!hasSelectableCapability) {
+    return false;
+  }
   if (CLIMATE_DEVICE_CLASSES.has(deviceClass)) {
     return true;
   }
-  if (
-    capabilities.some((cap) =>
-      CLIMATE_CAPABILITIES.some((base) => cap === base || cap.startsWith(`${base}.`)),
-    )
-  ) {
+  if (capabilities.some((cap) => CLIMATE_CAPABILITIES.includes(cap))) {
     return true;
   }
   if (deviceName && CLIMATE_NAME_PATTERN.test(deviceName)) {
@@ -60,9 +66,10 @@ export function isClimateRelevantDevice(
  * Exclude devices belonging to this app so users cannot bind a virtual thermostat
  * to itself or to another virtual thermostat (preventing infinite control loops).
  */
-export function isOwnAppDevice(driverId: string | undefined, appId = 'com.virtualthermostat.climate'): boolean {
+export function isOwnAppDevice(driverId: string | undefined, appId = 'com.justin.master.thermostat'): boolean {
   if (!driverId) return false;
-  return driverId.startsWith(`homey:app:${appId}`);
+  const prefix = `homey:app:${appId}`;
+  return driverId === prefix || driverId.startsWith(`${prefix}:`);
 }
 
 /**
@@ -176,10 +183,10 @@ export function evaluateCoolingDemand(
 
   const band = Number.isFinite(hysteresis) && hysteresis >= 0 ? hysteresis : 0.5;
 
-  if (measuredTemperature <= targetTemperature - band) {
+  if (measuredTemperature <= targetTemperature - band + FLOAT_EPSILON) {
     return 'turn_off';
   }
-  if (measuredTemperature >= targetTemperature + band) {
+  if (measuredTemperature >= targetTemperature + band - FLOAT_EPSILON) {
     return 'turn_on';
   }
   return 'hold';
@@ -361,6 +368,73 @@ export class ThermostatController {
 
         if (device.capabilities.includes('onoff')) {
           results.push(await this.safeSetCapability(deviceId, 'onoff', on));
+        }
+
+        return results;
+      }),
+    );
+
+    return this.flattenSettledResults(perDeviceResults);
+  }
+
+  /**
+   * Apply cooling power and optional target temperature in a single pass per device.
+   * - When `on === false`: turns cooling devices off without sending `thermostat_mode` or `target_temperature`.
+   * - When `on === true`: ensures `thermostat_mode='cool'` (if supported), turns `onoff=true`,
+   *   and sets clamped `target_temperature` (if provided and supported) using a single `getDevice` fetch.
+   */
+  public async applyCoolingState(
+    bindings: ThermostatBindings,
+    state: { on: boolean; targetTemperature?: number },
+  ): Promise<DeviceCommandResult[]> {
+    if (bindings.coolingDeviceIds.length === 0) {
+      this.logger.log('[ThermostatController] No cooling devices configured; skipping cooling state update.');
+      return [];
+    }
+
+    const perDeviceResults = await Promise.allSettled(
+      bindings.coolingDeviceIds.map(async (deviceId): Promise<DeviceCommandResult[]> => {
+        const results: DeviceCommandResult[] = [];
+        const device = await this.gateway.getDevice(deviceId);
+        if (!device) {
+          this.logger.error(`[ThermostatController] Cooling device ${deviceId} not found.`);
+          return [{
+            deviceId,
+            capabilityId: 'onoff',
+            value: state.on,
+            success: false,
+            error: 'Device not found',
+          }];
+        }
+
+        if (!state.on) {
+          if (device.capabilities.includes('onoff')) {
+            results.push(await this.safeSetCapability(deviceId, 'onoff', false));
+          }
+          return results;
+        }
+
+        if (supportsCoolThermostatMode(device)) {
+          const currentMode = device.capabilitiesObj?.thermostat_mode?.value;
+          if (currentMode !== 'cool') {
+            results.push(await this.safeSetCapability(deviceId, 'thermostat_mode', 'cool'));
+          }
+        }
+
+        if (device.capabilities.includes('onoff')) {
+          results.push(await this.safeSetCapability(deviceId, 'onoff', true));
+        }
+
+        if (
+          typeof state.targetTemperature === 'number' &&
+          Number.isFinite(state.targetTemperature) &&
+          device.capabilities.includes('target_temperature')
+        ) {
+          const clamped = clampTargetTemperature(
+            state.targetTemperature,
+            device.capabilitiesObj?.target_temperature,
+          );
+          results.push(await this.safeSetCapability(deviceId, 'target_temperature', clamped));
         }
 
         return results;

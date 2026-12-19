@@ -4,6 +4,8 @@
     --heat: #D9532F;
     --cool: #0E82B5;
     --sensor: #2E7D5B;
+    --warn: #9A6700;
+    --warn-bg: #FFF8C5;
     --border: #E2E6EC;
     --bg-muted: #F6F8FA;
     --text: #1E242B;
@@ -82,6 +84,10 @@
     background: #FFFFFF;
   }
 
+  #vt-repair-root .vt-zone-group.vt-missing-group {
+    border-color: #E5C76B;
+  }
+
   #vt-repair-root .vt-zone-header {
     background: var(--bg-muted);
     padding: 8px 12px;
@@ -91,6 +97,11 @@
     letter-spacing: 0.04em;
     color: var(--text-muted);
     border-bottom: 1px solid var(--border);
+  }
+
+  #vt-repair-root .vt-zone-group.vt-missing-group .vt-zone-header {
+    background: var(--warn-bg);
+    color: var(--warn);
   }
 
   #vt-repair-root .vt-device-header-row,
@@ -158,14 +169,14 @@
 <div id="vt-repair-root">
   <div class="vt-header-card">
     <div class="vt-header-title" id="vtRepairTitle">Virtual Thermostat</div>
-    <div class="vt-hint">Select which heating devices, cooling devices, and temperature sensors belong to this thermostat. Your existing Flows remain untouched.</div>
+    <div class="vt-hint" id="vtRepairHint">Select which heating devices, cooling devices, and temperature sensors belong to this thermostat. Your existing Flows remain untouched.</div>
   </div>
 
   <div class="vt-toolbar">
     <input id="vtRepairSearchInput" type="search" placeholder="Search devices or zones..." />
     <label class="vt-toggle-row">
       <input id="vtRepairShowAllToggle" type="checkbox" />
-      <span>Show all Homey devices (including plugs &amp; switches)</span>
+      <span id="vtRepairShowAllLabel">Show all Homey devices (including plugs &amp; switches)</span>
     </label>
   </div>
 
@@ -199,10 +210,31 @@
     var deviceListEl = document.getElementById('vtRepairDeviceList');
     var saveBtn = document.getElementById('vtRepairSaveBtn');
 
+    function t(key, fallback) {
+      if (homeyRef && typeof homeyRef.__ === 'function') {
+        var translated = homeyRef.__(key);
+        if (translated && translated !== key) {
+          return translated;
+        }
+      }
+      return fallback;
+    }
+
+    function applyStaticTranslations() {
+      document.getElementById('vtRepairHint').textContent = t(
+        'pair.repairHint',
+        'Select which heating devices, cooling devices, and temperature sensors belong to this thermostat. Your existing Flows remain untouched.'
+      );
+      searchInput.placeholder = t('pair.searchPlaceholder', 'Search devices or zones...');
+      document.getElementById('vtRepairShowAllLabel').textContent = t('pair.showAllDevices', 'Show all Homey devices (including plugs & switches)');
+      saveBtn.textContent = t('pair.saveButton', 'Save Linked Devices');
+      updateSummary();
+    }
+
     function updateSummary() {
-      document.getElementById('vtRepairHeatCount').textContent = selectedHeat.size + ' Heating';
-      document.getElementById('vtRepairCoolCount').textContent = selectedCool.size + ' Cooling';
-      document.getElementById('vtRepairSensorCount').textContent = selectedSensor.size + ' Sensors';
+      document.getElementById('vtRepairHeatCount').textContent = selectedHeat.size + ' ' + t('pair.pillHeat', 'Heating');
+      document.getElementById('vtRepairCoolCount').textContent = selectedCool.size + ' ' + t('pair.pillCool', 'Cooling');
+      document.getElementById('vtRepairSensorCount').textContent = selectedSensor.size + ' ' + t('pair.pillSensor', 'Sensors');
     }
 
     function escapeHtml(str) {
@@ -210,7 +242,8 @@
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
 
     function formatCaps(device) {
@@ -223,9 +256,51 @@
       return tags.join(' · ');
     }
 
+    function getMissingBoundIds() {
+      var knownIds = new Set(allDevices.map(function (d) { return d.id; }));
+      var missing = new Set();
+      selectedHeat.forEach(function (id) { if (!knownIds.has(id)) missing.add(id); });
+      selectedCool.forEach(function (id) { if (!knownIds.has(id)) missing.add(id); });
+      selectedSensor.forEach(function (id) { if (!knownIds.has(id)) missing.add(id); });
+      return Array.from(missing).sort();
+    }
+
     function renderDevices() {
       var query = (searchInput.value || '').trim().toLowerCase();
       var showAll = showAllToggle.checked;
+
+      var colDevice = escapeHtml(t('pair.colDevice', 'Device'));
+      var colHeat = escapeHtml(t('pair.colHeat', 'Heat'));
+      var colCool = escapeHtml(t('pair.colCool', 'Cool'));
+      var colSensor = escapeHtml(t('pair.colSensor', 'Temp'));
+      var disabledHeat = escapeHtml(t('pair.disabledHeat', 'Device has no target_temperature capability'));
+      var disabledCool = escapeHtml(t('pair.disabledCool', 'Device has no onoff or target_temperature capability'));
+      var disabledSensor = escapeHtml(t('pair.disabledSensor', 'Device has no measure_temperature capability'));
+
+      var html = '';
+
+      var missingIds = getMissingBoundIds().filter(function (id) {
+        return !query || id.toLowerCase().indexOf(query) !== -1;
+      });
+
+      if (missingIds.length > 0) {
+        html += '<div class="vt-zone-group vt-missing-group">';
+        html += '<div class="vt-zone-header">' + escapeHtml(t('pair.missingZone', 'Missing / Deleted Devices')) + '</div>';
+        html += '<div class="vt-device-header-row"><div>' + colDevice + '</div><div class="vt-col-center">' + colHeat + '</div><div class="vt-col-center">' + colCool + '</div><div class="vt-col-center">' + colSensor + '</div></div>';
+        missingIds.forEach(function (id) {
+          var isHeat = selectedHeat.has(id);
+          var isCool = selectedCool.has(id);
+          var isSensor = selectedSensor.has(id);
+          html += '<div class="vt-device-row">';
+          html += '<div><div class="vt-device-name">' + escapeHtml(t('pair.missingDeviceLabel', 'Unavailable device') + ' (' + id + ')') + '</div>';
+          html += '<div class="vt-device-meta">' + escapeHtml(t('pair.missingDeviceMeta', 'Removed from Homey — uncheck to remove')) + '</div></div>';
+          html += '<div class="vt-col-center"><input class="vt-cap-check" type="checkbox" data-role="heat" data-id="' + escapeHtml(id) + '" ' + (isHeat ? 'checked ' : 'disabled ') + '/></div>';
+          html += '<div class="vt-col-center"><input class="vt-cap-check" type="checkbox" data-role="cool" data-id="' + escapeHtml(id) + '" ' + (isCool ? 'checked ' : 'disabled ') + '/></div>';
+          html += '<div class="vt-col-center"><input class="vt-cap-check" type="checkbox" data-role="sensor" data-id="' + escapeHtml(id) + '" ' + (isSensor ? 'checked ' : 'disabled ') + '/></div>';
+          html += '</div>';
+        });
+        html += '</div>';
+      }
 
       var filtered = allDevices.filter(function (device) {
         var isSelected = selectedHeat.has(device.id) || selectedCool.has(device.id) || selectedSensor.has(device.id);
@@ -239,23 +314,25 @@
         );
       });
 
-      if (filtered.length === 0) {
-        deviceListEl.innerHTML = '<div class="vt-empty-state">No matching devices found.</div>';
+      if (filtered.length === 0 && missingIds.length === 0) {
+        var emptyMsg = allDevices.length === 0
+          ? t('pair.emptyDevicesZero', 'Homey returned 0 selectable devices.')
+          : t('pair.emptyDevicesFiltered', 'No matching devices found. Try enabling "Show all Homey devices".');
+        deviceListEl.innerHTML = '<div class="vt-empty-state">' + escapeHtml(emptyMsg) + '</div>';
         return;
       }
 
-      var byZone = {};
+      var byZone = Object.create(null);
       filtered.forEach(function (device) {
-        var z = device.zoneName || 'Unassigned';
+        var z = device.zoneName || t('pair.unassignedZone', 'Unassigned');
         if (!byZone[z]) byZone[z] = [];
         byZone[z].push(device);
       });
 
-      var html = '';
       Object.keys(byZone).sort().forEach(function (zoneName) {
         html += '<div class="vt-zone-group">';
         html += '<div class="vt-zone-header">' + escapeHtml(zoneName) + '</div>';
-        html += '<div class="vt-device-header-row"><div>Device</div><div class="vt-col-center">Heat</div><div class="vt-col-center">Cool</div><div class="vt-col-center">Temp</div></div>';
+        html += '<div class="vt-device-header-row"><div>' + colDevice + '</div><div class="vt-col-center">' + colHeat + '</div><div class="vt-col-center">' + colCool + '</div><div class="vt-col-center">' + colSensor + '</div></div>';
 
         byZone[zoneName].forEach(function (device) {
           var caps = device.capabilities || [];
@@ -271,17 +348,17 @@
 
           html += '<div class="vt-col-center"><input class="vt-cap-check" type="checkbox" data-role="heat" data-id="' + escapeHtml(device.id) + '" '
             + (selectedHeat.has(device.id) ? 'checked ' : '')
-            + (!canHeat ? 'disabled ' : '')
+            + (!canHeat ? 'disabled title="' + disabledHeat + '" ' : '')
             + '/></div>';
 
           html += '<div class="vt-col-center"><input class="vt-cap-check" type="checkbox" data-role="cool" data-id="' + escapeHtml(device.id) + '" '
             + (selectedCool.has(device.id) ? 'checked ' : '')
-            + (!canCool ? 'disabled ' : '')
+            + (!canCool ? 'disabled title="' + disabledCool + '" ' : '')
             + '/></div>';
 
           html += '<div class="vt-col-center"><input class="vt-cap-check" type="checkbox" data-role="sensor" data-id="' + escapeHtml(device.id) + '" '
             + (selectedSensor.has(device.id) ? 'checked ' : '')
-            + (!canSensor ? 'disabled ' : '')
+            + (!canSensor ? 'disabled title="' + disabledSensor + '" ' : '')
             + '/></div>';
 
           html += '</div>';
@@ -294,7 +371,7 @@
     }
 
     function applyContext(ctx) {
-      if (!ctx || !Array.isArray(ctx.devices)) return;
+      if (hasLoadedContext || !ctx || !Array.isArray(ctx.devices)) return;
       hasLoadedContext = true;
       allDevices = ctx.devices;
       if (ctx.deviceName) {
@@ -327,14 +404,12 @@
         }
 
         try {
-          var ret = HomeyApi.emit(eventName, payload);
+          var ret = HomeyApi.emit(eventName, payload, done);
           if (ret && typeof ret.then === 'function') {
             ret.then(
               function (res) { done(null, res); },
               function (err) { done(err); }
             );
-          } else {
-            HomeyApi.emit(eventName, payload, done);
           }
         } catch (err) {
           done(err);
@@ -342,18 +417,24 @@
       });
     }
 
+    function renderRetryMessage(message, HomeyApi) {
+      deviceListEl.innerHTML = '<div class="vt-empty-state">' + escapeHtml(message) + '<br/><button type="button" id="vtRepairRetryBtn" style="margin-top:8px;padding:6px 12px;">' + escapeHtml(t('pair.retryButton', 'Retry')) + '</button></div>';
+      var retryBtn = document.getElementById('vtRepairRetryBtn');
+      if (retryBtn) retryBtn.addEventListener('click', function () { loadRepairContext(HomeyApi); });
+    }
+
     function loadRepairContext(HomeyApi) {
-      deviceListEl.innerHTML = '<div class="vt-empty-state">Loading Homey devices...</div>';
+      deviceListEl.innerHTML = '<div class="vt-empty-state">' + escapeHtml(t('pair.loadingDevices', 'Loading Homey devices...')) + '</div>';
       emitCompat(HomeyApi, 'get_repair_context', {})
         .then(function (ctx) {
           if (ctx && Array.isArray(ctx.devices)) {
             applyContext(ctx);
           } else if (!hasLoadedContext) {
-            deviceListEl.innerHTML = '<div class="vt-empty-state">No response from Homey yet.</div>';
+            renderRetryMessage(t('pair.noResponse', 'No response from Homey yet.'), HomeyApi);
           }
         })
         .catch(function (err) {
-          deviceListEl.innerHTML = '<div class="vt-empty-state">Failed to load devices: ' + escapeHtml((err && err.message) || String(err)) + '</div>';
+          renderRetryMessage(t('pair.loadError', 'Failed to load Homey devices') + ': ' + ((err && err.message) || String(err)), HomeyApi);
         });
     }
 
@@ -397,13 +478,10 @@
       initialized = true;
       homeyRef = HomeyApi;
 
+      applyStaticTranslations();
+
       if (typeof HomeyApi.setTitle === 'function') {
-        try { HomeyApi.setTitle('Edit Linked Devices'); } catch (e) {}
-      }
-      if (typeof HomeyApi.on === 'function') {
-        HomeyApi.on('repair_context', function (ctx) {
-          applyContext(ctx);
-        });
+        try { HomeyApi.setTitle(t('pair.repairTitle', 'Edit Linked Devices')); } catch (e) {}
       }
 
       loadRepairContext(HomeyApi);

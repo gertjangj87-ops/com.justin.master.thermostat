@@ -163,16 +163,16 @@
 
 <div id="vt-pair-root">
   <div class="vt-section">
-    <label class="vt-label" for="vtThermostatName">Thermostat Name</label>
+    <label id="vtNameLabel" class="vt-label" for="vtThermostatName">Thermostat Name</label>
     <input id="vtThermostatName" type="text" placeholder="e.g. Living Room Thermostat" />
-    <div class="vt-hint">You can create multiple virtual thermostats in the same Homey zone.</div>
+    <div id="vtNameHint" class="vt-hint">You can create multiple virtual thermostats in the same Homey zone.</div>
   </div>
 
   <div class="vt-toolbar">
     <input id="vtSearchInput" type="search" placeholder="Search devices or zones..." />
     <label class="vt-toggle-row">
       <input id="vtShowAllToggle" type="checkbox" />
-      <span>Show all Homey devices (including plugs &amp; switches)</span>
+      <span id="vtShowAllLabel">Show all Homey devices (including plugs &amp; switches)</span>
     </label>
   </div>
 
@@ -207,10 +207,30 @@
     var deviceListEl = document.getElementById('vtDeviceList');
     var createBtn = document.getElementById('vtCreateBtn');
 
+    function t(key, fallback) {
+      if (homeyRef && typeof homeyRef.__ === 'function') {
+        var translated = homeyRef.__(key);
+        if (translated && translated !== key) {
+          return translated;
+        }
+      }
+      return fallback;
+    }
+
+    function applyStaticTranslations() {
+      document.getElementById('vtNameLabel').textContent = t('pair.nameLabel', 'Thermostat Name');
+      nameInput.placeholder = t('pair.namePlaceholder', 'e.g. Living Room Thermostat');
+      document.getElementById('vtNameHint').textContent = t('pair.nameHint', 'You can create multiple virtual thermostats in the same Homey zone.');
+      searchInput.placeholder = t('pair.searchPlaceholder', 'Search devices or zones...');
+      document.getElementById('vtShowAllLabel').textContent = t('pair.showAllDevices', 'Show all Homey devices (including plugs & switches)');
+      createBtn.textContent = t('pair.createButton', 'Create Virtual Thermostat');
+      updateSummary();
+    }
+
     function updateSummary() {
-      document.getElementById('vtHeatCount').textContent = selectedHeat.size + ' Heating';
-      document.getElementById('vtCoolCount').textContent = selectedCool.size + ' Cooling';
-      document.getElementById('vtSensorCount').textContent = selectedSensor.size + ' Sensors';
+      document.getElementById('vtHeatCount').textContent = selectedHeat.size + ' ' + t('pair.pillHeat', 'Heating');
+      document.getElementById('vtCoolCount').textContent = selectedCool.size + ' ' + t('pair.pillCool', 'Cooling');
+      document.getElementById('vtSensorCount').textContent = selectedSensor.size + ' ' + t('pair.pillSensor', 'Sensors');
     }
 
     function escapeHtml(str) {
@@ -218,7 +238,8 @@
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
 
     function formatCaps(device) {
@@ -249,24 +270,32 @@
 
       if (filtered.length === 0) {
         var emptyMsg = allDevices.length === 0
-          ? 'Homey returned 0 selectable devices.'
-          : 'No matching devices found (' + allDevices.length + ' total in Homey). Try enabling "Show all Homey devices".';
+          ? t('pair.emptyDevicesZero', 'Homey returned 0 selectable devices.')
+          : t('pair.emptyDevicesFiltered', 'No matching devices found. Try enabling "Show all Homey devices".');
         deviceListEl.innerHTML = '<div class="vt-empty-state">' + escapeHtml(emptyMsg) + '</div>';
         return;
       }
 
-      var byZone = {};
+      var byZone = Object.create(null);
       filtered.forEach(function (device) {
-        var z = device.zoneName || 'Unassigned';
+        var z = device.zoneName || t('pair.unassignedZone', 'Unassigned');
         if (!byZone[z]) byZone[z] = [];
         byZone[z].push(device);
       });
+
+      var colDevice = escapeHtml(t('pair.colDevice', 'Device'));
+      var colHeat = escapeHtml(t('pair.colHeat', 'Heat'));
+      var colCool = escapeHtml(t('pair.colCool', 'Cool'));
+      var colSensor = escapeHtml(t('pair.colSensor', 'Temp'));
+      var disabledHeat = escapeHtml(t('pair.disabledHeat', 'Device has no target_temperature capability'));
+      var disabledCool = escapeHtml(t('pair.disabledCool', 'Device has no onoff or target_temperature capability'));
+      var disabledSensor = escapeHtml(t('pair.disabledSensor', 'Device has no measure_temperature capability'));
 
       var html = '';
       Object.keys(byZone).sort().forEach(function (zoneName) {
         html += '<div class="vt-zone-group">';
         html += '<div class="vt-zone-header">' + escapeHtml(zoneName) + '</div>';
-        html += '<div class="vt-device-header-row"><div>Device</div><div class="vt-col-center">Heat</div><div class="vt-col-center">Cool</div><div class="vt-col-center">Temp</div></div>';
+        html += '<div class="vt-device-header-row"><div>' + colDevice + '</div><div class="vt-col-center">' + colHeat + '</div><div class="vt-col-center">' + colCool + '</div><div class="vt-col-center">' + colSensor + '</div></div>';
 
         byZone[zoneName].forEach(function (device) {
           var caps = device.capabilities || [];
@@ -282,17 +311,17 @@
 
           html += '<div class="vt-col-center"><input class="vt-cap-check" type="checkbox" data-role="heat" data-id="' + escapeHtml(device.id) + '" '
             + (selectedHeat.has(device.id) ? 'checked ' : '')
-            + (!canHeat ? 'disabled title="Device has no target_temperature capability" ' : '')
+            + (!canHeat ? 'disabled title="' + disabledHeat + '" ' : '')
             + '/></div>';
 
           html += '<div class="vt-col-center"><input class="vt-cap-check" type="checkbox" data-role="cool" data-id="' + escapeHtml(device.id) + '" '
             + (selectedCool.has(device.id) ? 'checked ' : '')
-            + (!canCool ? 'disabled title="Device has no onoff or target_temperature capability" ' : '')
+            + (!canCool ? 'disabled title="' + disabledCool + '" ' : '')
             + '/></div>';
 
           html += '<div class="vt-col-center"><input class="vt-cap-check" type="checkbox" data-role="sensor" data-id="' + escapeHtml(device.id) + '" '
             + (selectedSensor.has(device.id) ? 'checked ' : '')
-            + (!canSensor ? 'disabled title="Device has no measure_temperature capability" ' : '')
+            + (!canSensor ? 'disabled title="' + disabledSensor + '" ' : '')
             + '/></div>';
 
           html += '</div>';
@@ -305,7 +334,7 @@
     }
 
     function applyContext(ctx) {
-      if (!ctx || !Array.isArray(ctx.devices)) return;
+      if (hasLoadedContext || !ctx || !Array.isArray(ctx.devices)) return;
       hasLoadedContext = true;
       allDevices = ctx.devices;
       var hasClimate = allDevices.some(function (d) { return d.isClimateRelevant; });
@@ -327,14 +356,12 @@
         }
 
         try {
-          var ret = HomeyApi.emit(eventName, payload);
+          var ret = HomeyApi.emit(eventName, payload, done);
           if (ret && typeof ret.then === 'function') {
             ret.then(
               function (res) { done(null, res); },
               function (err) { done(err); }
             );
-          } else {
-            HomeyApi.emit(eventName, payload, done);
           }
         } catch (err) {
           done(err);
@@ -342,20 +369,24 @@
       });
     }
 
+    function renderRetryMessage(message, HomeyApi) {
+      deviceListEl.innerHTML = '<div class="vt-empty-state">' + escapeHtml(message) + '<br/><button type="button" id="vtRetryBtn" style="margin-top:8px;padding:6px 12px;">' + escapeHtml(t('pair.retryButton', 'Retry')) + '</button></div>';
+      var retryBtn = document.getElementById('vtRetryBtn');
+      if (retryBtn) retryBtn.addEventListener('click', function () { loadPairContext(HomeyApi); });
+    }
+
     function loadPairContext(HomeyApi) {
-      deviceListEl.innerHTML = '<div class="vt-empty-state">Loading Homey devices...</div>';
+      deviceListEl.innerHTML = '<div class="vt-empty-state">' + escapeHtml(t('pair.loadingDevices', 'Loading Homey devices...')) + '</div>';
       emitCompat(HomeyApi, 'get_pair_context', {})
         .then(function (ctx) {
           if (ctx && Array.isArray(ctx.devices)) {
             applyContext(ctx);
           } else if (!hasLoadedContext) {
-            deviceListEl.innerHTML = '<div class="vt-empty-state">No response from Homey yet. <br/><button type="button" id="vtRetryBtn" style="margin-top:8px;padding:6px 12px;">Retry</button></div>';
-            var retryBtn = document.getElementById('vtRetryBtn');
-            if (retryBtn) retryBtn.addEventListener('click', function () { loadPairContext(HomeyApi); });
+            renderRetryMessage(t('pair.noResponse', 'No response from Homey yet.'), HomeyApi);
           }
         })
         .catch(function (err) {
-          deviceListEl.innerHTML = '<div class="vt-empty-state">Failed to load Homey devices: ' + escapeHtml((err && err.message) || String(err)) + '</div>';
+          renderRetryMessage(t('pair.loadError', 'Failed to load Homey devices') + ': ' + ((err && err.message) || String(err)), HomeyApi);
         });
     }
 
@@ -379,7 +410,7 @@
       var HomeyApi = homeyRef || (typeof Homey !== 'undefined' ? Homey : window.Homey);
       var name = (nameInput.value || '').trim();
       if (!name) {
-        HomeyApi.alert('Please enter a name for this virtual thermostat.');
+        HomeyApi.alert(t('pair.validationNameRequired', 'Please enter a name for this virtual thermostat.'));
         nameInput.focus();
         return;
       }
@@ -410,13 +441,10 @@
       initialized = true;
       homeyRef = HomeyApi;
 
+      applyStaticTranslations();
+
       if (typeof HomeyApi.setTitle === 'function') {
-        try { HomeyApi.setTitle('Configure Virtual Thermostat'); } catch (e) {}
-      }
-      if (typeof HomeyApi.on === 'function') {
-        HomeyApi.on('pair_context', function (ctx) {
-          applyContext(ctx);
-        });
+        try { HomeyApi.setTitle(t('pair.title', 'Configure Virtual Thermostat')); } catch (e) {}
       }
 
       loadPairContext(HomeyApi);

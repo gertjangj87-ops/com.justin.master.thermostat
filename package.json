@@ -1,10 +1,10 @@
 {
-  "name": "com.virtualthermostat.climate",
+  "name": "com.justin.master.thermostat",
   "version": "1.0.0",
   "description": "Seasonal virtual thermostat for Homey Pro with opt-in heating and cooling device control.",
   "main": "app.js",
   "scripts": {
-    "build": "tsc --noEmit && tsc",
+    "build": "tsc --noEmitOnError",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

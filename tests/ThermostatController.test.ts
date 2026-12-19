@@ -73,7 +73,14 @@ describe('helper utilities', () => {
     expect(isClimateRelevantDevice('socket', ['onoff'])).toBe(false);
     expect(isClimateRelevantDevice('other', ['target_temperature'])).toBe(true);
     expect(isClimateRelevantDevice('other', ['onoff'], 'Airco CR SK')).toBe(true);
-    expect(isOwnAppDevice('homey:app:com.virtualthermostat.climate:virtual-thermostat')).toBe(true);
+    // Devices without any selectable base capability should not appear as climate-relevant
+    expect(isClimateRelevantDevice('other', ['target_temperature.heating'])).toBe(false);
+    expect(isClimateRelevantDevice('thermostat', ['thermostat_mode'])).toBe(false);
+    expect(isClimateRelevantDevice('other', ['alarm_battery'], 'Airco Sensor')).toBe(false);
+
+    expect(isOwnAppDevice('homey:app:com.justin.master.thermostat:virtual-thermostat')).toBe(true);
+    expect(isOwnAppDevice('homey:app:com.justin.master.thermostat')).toBe(true);
+    expect(isOwnAppDevice('homey:app:com.justin.master.thermostat.extra:virtual-thermostat')).toBe(false);
     expect(isOwnAppDevice('homey:app:com.tado:thermostat')).toBe(false);
   });
 
@@ -229,6 +236,30 @@ describe('ThermostatController seasonal routing', () => {
     expect(results.some((r) => r.deviceId === 'ac-1' && !r.success)).toBe(true);
     expect(results.some((r) => r.deviceId === 'fan-1' && r.success)).toBe(true);
   });
+
+  it('applyCoolingState fetches each device once and avoids duplicate writes', async () => {
+    const { gateway, calls } = makeMockGateway([heater, ac, fanPlug]);
+    const controller = new ThermostatController(gateway, silentLogger);
+
+    await controller.applyCoolingState(bindings, { on: true, targetTemperature: 16.4 });
+
+    expect(gateway.getDevice).toHaveBeenCalledTimes(2);
+    expect(calls.filter((c) => c.deviceId === 'ac-1')).toEqual([
+      { deviceId: 'ac-1', capabilityId: 'thermostat_mode', value: 'cool' },
+      { deviceId: 'ac-1', capabilityId: 'onoff', value: true },
+      { deviceId: 'ac-1', capabilityId: 'target_temperature', value: 18 },
+    ]);
+    expect(calls.filter((c) => c.deviceId === 'fan-1')).toEqual([
+      { deviceId: 'fan-1', capabilityId: 'onoff', value: true },
+    ]);
+
+    calls.length = 0;
+    await controller.applyCoolingState(bindings, { on: false, targetTemperature: 24 });
+    expect(calls).toEqual([
+      { deviceId: 'ac-1', capabilityId: 'onoff', value: false },
+      { deviceId: 'fan-1', capabilityId: 'onoff', value: false },
+    ]);
+  });
 });
 
 describe('evaluateCoolingDemand', () => {
@@ -236,11 +267,16 @@ describe('evaluateCoolingDemand', () => {
     expect(evaluateCoolingDemand(20.5, 21, 0.5)).toBe('turn_off');
     expect(evaluateCoolingDemand(19.0, 21, 0.5)).toBe('turn_off');
     expect(evaluateCoolingDemand(21.0, 21, 0)).toBe('turn_off');
+    // 0.1°C floating-point boundaries
+    expect(evaluateCoolingDemand(18.0, 18.1, 0.1)).toBe('turn_off');
   });
 
   it('turns on cooling when room temp rises to or above target + hysteresis', () => {
     expect(evaluateCoolingDemand(21.5, 21, 0.5)).toBe('turn_on');
     expect(evaluateCoolingDemand(24.0, 21, 0.5)).toBe('turn_on');
+    // 0.1°C floating-point boundaries (18.1 + 0.1 === 18.200000000000003 in IEEE-754)
+    expect(evaluateCoolingDemand(18.2, 18.1, 0.1)).toBe('turn_on');
+    expect(evaluateCoolingDemand(18.4, 18.1, 0.3)).toBe('turn_on');
   });
 
   it('holds steady inside the hysteresis deadband or when readings are missing', () => {

@@ -162,6 +162,7 @@
     .chip.cool { background: var(--cool-bg); color: var(--cool); }
     .chip.sensor { background: var(--sensor-bg); color: var(--sensor); }
     .chip.empty { background: #ECEFF3; color: var(--muted); }
+    .chip.missing { background: var(--warn-bg); color: var(--warn); }
 
     .warn-banner {
       margin-top: 8px;
@@ -201,6 +202,10 @@
       overflow: hidden;
     }
 
+    .zone-box.missing-box {
+      border-color: #E5C76B;
+    }
+
     .zone-title {
       background: var(--bg);
       padding: 6px 10px;
@@ -209,6 +214,11 @@
       text-transform: uppercase;
       color: var(--muted);
       border-bottom: 1px solid var(--border);
+    }
+
+    .zone-box.missing-box .zone-title {
+      background: var(--warn-bg);
+      color: var(--warn);
     }
 
     .edit-row {
@@ -223,6 +233,7 @@
 
     .edit-row:last-child { border-bottom: none; }
     .edit-head { font-size: 11px; font-weight: 600; color: var(--muted); background: #FAFBFD; }
+    .edit-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
     .col-c { text-align: center; }
 
     .editor-actions {
@@ -241,10 +252,10 @@
 </head>
 <body>
   <div class="card">
-    <h2>Global Season Mode</h2>
-    <p class="subtitle">
-      Switch all virtual thermostats once per season. In <strong>Cooling</strong> mode, only cooling devices are set (on/off + temperature).
-      In <strong>Heating</strong> mode, only heating devices are set (temperature). Switching from Cooling to Heating automatically turns off all opted-in cooling devices.
+    <h2 id="seasonTitle">Global Season Mode</h2>
+    <p id="seasonSubtitle" class="subtitle">
+      Switch all virtual thermostats once per season. In Cooling mode, only cooling devices are controlled (on/off + temperature).
+      In Heating mode, only heating devices are controlled (temperature). Switching from Cooling to Heating automatically turns off all opted-in cooling devices.
     </p>
     <div class="season-toggle">
       <button id="heatBtn" class="season-btn" type="button">Heating (Winter)</button>
@@ -253,8 +264,8 @@
   </div>
 
   <div class="card">
-    <h2>Virtual Thermostats</h2>
-    <p class="subtitle">Overview of all virtual thermostats and their opted-in devices. Click <strong>Edit Devices</strong> to adjust bindings without breaking Flows.</p>
+    <h2 id="thermostatsTitle">Virtual Thermostats</h2>
+    <p id="thermostatsSubtitle" class="subtitle">Overview of all virtual thermostats and their opted-in devices. Click Edit Devices to adjust bindings without breaking Flows.</p>
     <div id="thermostatsContainer">
       <div class="empty-state">Loading...</div>
     </div>
@@ -262,6 +273,7 @@
 
   <script type="text/javascript">
     function onHomeyReady(Homey) {
+      var isReady = false;
       var state = {
         seasonMode: 'heat',
         thermostats: [],
@@ -279,12 +291,46 @@
       var coolBtn = document.getElementById('coolBtn');
       var container = document.getElementById('thermostatsContainer');
 
+      function t(key, fallback) {
+        if (Homey && typeof Homey.__ === 'function') {
+          var translated = Homey.__(key);
+          if (translated && translated !== key) {
+            return translated;
+          }
+        }
+        return fallback;
+      }
+
+      function markReadyOnce() {
+        if (!isReady) {
+          isReady = true;
+          Homey.ready();
+        }
+      }
+
+      function applyStaticTranslations() {
+        document.title = t('settings.title', 'Seasonal Virtual Thermostat');
+        document.getElementById('seasonTitle').textContent = t('settings.seasonTitle', 'Global Season Mode');
+        document.getElementById('seasonSubtitle').textContent = t(
+          'settings.seasonSubtitle',
+          'Switch all virtual thermostats once per season. In Cooling mode, only cooling devices are controlled (on/off + temperature). In Heating mode, only heating devices are controlled (temperature). Switching from Cooling to Heating automatically turns off all opted-in cooling devices.'
+        );
+        heatBtn.textContent = t('settings.heatButton', 'Heating (Winter)');
+        coolBtn.textContent = t('settings.coolButton', 'Cooling (Summer)');
+        document.getElementById('thermostatsTitle').textContent = t('settings.thermostatsTitle', 'Virtual Thermostats');
+        document.getElementById('thermostatsSubtitle').textContent = t(
+          'settings.thermostatsSubtitle',
+          'Overview of all virtual thermostats and their opted-in devices. Click Edit Devices to adjust bindings without breaking Flows.'
+        );
+      }
+
       function escapeHtml(str) {
         return String(str || '')
           .replace(/&/g, '&amp;')
           .replace(/</g, '&lt;')
           .replace(/>/g, '&gt;')
-          .replace(/"/g, '&quot;');
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
       }
 
       function deviceById(id) {
@@ -294,6 +340,16 @@
         return null;
       }
 
+      function formatCaps(device) {
+        var caps = device.capabilities || [];
+        var tags = [device.class || 'device'];
+        if (caps.indexOf('target_temperature') !== -1) tags.push('target temp');
+        if (caps.indexOf('onoff') !== -1) tags.push('on/off');
+        if (caps.indexOf('thermostat_mode') !== -1) tags.push('mode');
+        if (caps.indexOf('measure_temperature') !== -1) tags.push('temp sensor');
+        return tags.join(' · ');
+      }
+
       function renderSeasonButtons() {
         heatBtn.className = 'season-btn' + (state.seasonMode === 'heat' ? ' active-heat' : '');
         coolBtn.className = 'season-btn' + (state.seasonMode === 'cool' ? ' active-cool' : '');
@@ -301,60 +357,103 @@
 
       function renderChips(ids, cls, prefix) {
         if (!ids || ids.length === 0) {
-          return '<span class="chip empty">' + escapeHtml(prefix) + ': none</span>';
+          return '<span class="chip empty">' + escapeHtml(prefix + ': ' + t('settings.chipNone', 'none')) + '</span>';
         }
         return ids.map(function (id) {
           var dev = deviceById(id);
-          var label = dev ? (dev.name + ' (' + dev.zoneName + ')') : id;
+          if (!dev) {
+            var missingLabel = t('pair.missingDeviceLabel', 'Unavailable device') + ' (' + id + ')';
+            return '<span class="chip missing">' + escapeHtml(prefix + ': ' + missingLabel) + '</span>';
+          }
+          var label = dev.name + ' (' + dev.zoneName + ')';
           return '<span class="chip ' + cls + '">' + escapeHtml(prefix + ': ' + label) + '</span>';
         }).join('');
       }
 
-      function renderEditor(thermostat) {
+      function getMissingBoundIds() {
+        var knownIds = new Set(state.devices.map(function (d) { return d.id; }));
+        var missing = new Set();
+        state.draftHeat.forEach(function (id) { if (!knownIds.has(id)) missing.add(id); });
+        state.draftCool.forEach(function (id) { if (!knownIds.has(id)) missing.add(id); });
+        state.draftSensor.forEach(function (id) { if (!knownIds.has(id)) missing.add(id); });
+        return Array.from(missing).sort();
+      }
+
+      function renderEditorDeviceListHtml() {
         var query = state.search.trim().toLowerCase();
+        var colDevice = escapeHtml(t('pair.colDevice', 'Device'));
+        var colHeat = escapeHtml(t('pair.colHeat', 'Heat'));
+        var colCool = escapeHtml(t('pair.colCool', 'Cool'));
+        var colSensor = escapeHtml(t('pair.colSensor', 'Temp'));
+        var disabledHeat = escapeHtml(t('pair.disabledHeat', 'Device has no target_temperature capability'));
+        var disabledCool = escapeHtml(t('pair.disabledCool', 'Device has no onoff or target_temperature capability'));
+        var disabledSensor = escapeHtml(t('pair.disabledSensor', 'Device has no measure_temperature capability'));
+
+        var html = '';
+
+        var missingIds = getMissingBoundIds().filter(function (id) {
+          return !query || id.toLowerCase().indexOf(query) !== -1;
+        });
+
+        if (missingIds.length > 0) {
+          html += '<div class="zone-box missing-box">';
+          html += '<div class="zone-title">' + escapeHtml(t('pair.missingZone', 'Missing / Deleted Devices')) + '</div>';
+          html += '<div class="edit-row edit-head"><div>' + colDevice + '</div><div class="col-c">' + colHeat + '</div><div class="col-c">' + colCool + '</div><div class="col-c">' + colSensor + '</div></div>';
+          missingIds.forEach(function (id) {
+            var isHeat = state.draftHeat.has(id);
+            var isCool = state.draftCool.has(id);
+            var isSensor = state.draftSensor.has(id);
+            html += '<div class="edit-row">';
+            html += '<div><div>' + escapeHtml(t('pair.missingDeviceLabel', 'Unavailable device') + ' (' + id + ')') + '</div>';
+            html += '<div class="edit-meta">' + escapeHtml(t('pair.missingDeviceMeta', 'Removed from Homey — uncheck to remove')) + '</div></div>';
+            html += '<div class="col-c"><input type="checkbox" data-edit-role="heat" data-id="' + escapeHtml(id) + '" ' + (isHeat ? 'checked ' : 'disabled ') + '/></div>';
+            html += '<div class="col-c"><input type="checkbox" data-edit-role="cool" data-id="' + escapeHtml(id) + '" ' + (isCool ? 'checked ' : 'disabled ') + '/></div>';
+            html += '<div class="col-c"><input type="checkbox" data-edit-role="sensor" data-id="' + escapeHtml(id) + '" ' + (isSensor ? 'checked ' : 'disabled ') + '/></div>';
+            html += '</div>';
+          });
+          html += '</div>';
+        }
+
         var filtered = state.devices.filter(function (device) {
           var isSelected = state.draftHeat.has(device.id) || state.draftCool.has(device.id) || state.draftSensor.has(device.id);
           if (!state.showAll && !device.isClimateRelevant && !isSelected) return false;
           if (!query) return true;
           return (
-            device.name.toLowerCase().indexOf(query) !== -1 ||
-            device.zoneName.toLowerCase().indexOf(query) !== -1
+            String(device.name || '').toLowerCase().indexOf(query) !== -1 ||
+            String(device.zoneName || '').toLowerCase().indexOf(query) !== -1
           );
         });
 
-        var byZone = {};
+        var byZone = Object.create(null);
         filtered.forEach(function (d) {
-          var z = d.zoneName || 'Unassigned';
+          var z = d.zoneName || t('pair.unassignedZone', 'Unassigned');
           if (!byZone[z]) byZone[z] = [];
           byZone[z].push(d);
         });
 
-        var html = '<div class="editor-panel">';
-        html += '<div class="editor-controls">';
-        html += '<input id="editorSearch" type="search" placeholder="Search devices or zones..." value="' + escapeHtml(state.search) + '" />';
-        html += '<label style="font-size:12px;color:#626E7C;display:flex;gap:6px;align-items:center;">';
-        html += '<input id="editorShowAll" type="checkbox" ' + (state.showAll ? 'checked' : '') + ' /> Show all Homey devices';
-        html += '</label></div>';
-
         var zoneKeys = Object.keys(byZone).sort();
-        if (zoneKeys.length === 0) {
-          html += '<div class="empty-state">No matching devices found.</div>';
+        if (zoneKeys.length === 0 && missingIds.length === 0) {
+          var emptyMsg = state.devices.length === 0
+            ? t('pair.emptyDevicesZero', 'Homey returned 0 selectable devices.')
+            : t('pair.emptyDevicesFiltered', 'No matching devices found. Try enabling "Show all Homey devices".');
+          html += '<div class="empty-state">' + escapeHtml(emptyMsg) + '</div>';
         } else {
           zoneKeys.forEach(function (zoneName) {
             html += '<div class="zone-box">';
             html += '<div class="zone-title">' + escapeHtml(zoneName) + '</div>';
-            html += '<div class="edit-row edit-head"><div>Device</div><div class="col-c">Heat</div><div class="col-c">Cool</div><div class="col-c">Temp</div></div>';
+            html += '<div class="edit-row edit-head"><div>' + colDevice + '</div><div class="col-c">' + colHeat + '</div><div class="col-c">' + colCool + '</div><div class="col-c">' + colSensor + '</div></div>';
 
             byZone[zoneName].forEach(function (dev) {
-              var canHeat = dev.capabilities.indexOf('target_temperature') !== -1;
-              var canCool = dev.capabilities.indexOf('onoff') !== -1 || dev.capabilities.indexOf('target_temperature') !== -1;
-              var canSensor = dev.capabilities.indexOf('measure_temperature') !== -1;
+              var caps = dev.capabilities || [];
+              var canHeat = caps.indexOf('target_temperature') !== -1;
+              var canCool = caps.indexOf('onoff') !== -1 || caps.indexOf('target_temperature') !== -1;
+              var canSensor = caps.indexOf('measure_temperature') !== -1;
 
               html += '<div class="edit-row">';
-              html += '<div>' + escapeHtml(dev.name) + '</div>';
-              html += '<div class="col-c"><input type="checkbox" data-edit-role="heat" data-id="' + escapeHtml(dev.id) + '" ' + (state.draftHeat.has(dev.id) ? 'checked ' : '') + (!canHeat ? 'disabled ' : '') + '/></div>';
-              html += '<div class="col-c"><input type="checkbox" data-edit-role="cool" data-id="' + escapeHtml(dev.id) + '" ' + (state.draftCool.has(dev.id) ? 'checked ' : '') + (!canCool ? 'disabled ' : '') + '/></div>';
-              html += '<div class="col-c"><input type="checkbox" data-edit-role="sensor" data-id="' + escapeHtml(dev.id) + '" ' + (state.draftSensor.has(dev.id) ? 'checked ' : '') + (!canSensor ? 'disabled ' : '') + '/></div>';
+              html += '<div><div>' + escapeHtml(dev.name) + '</div><div class="edit-meta">' + escapeHtml(formatCaps(dev)) + '</div></div>';
+              html += '<div class="col-c"><input type="checkbox" data-edit-role="heat" data-id="' + escapeHtml(dev.id) + '" ' + (state.draftHeat.has(dev.id) ? 'checked ' : '') + (!canHeat ? 'disabled title="' + disabledHeat + '" ' : '') + '/></div>';
+              html += '<div class="col-c"><input type="checkbox" data-edit-role="cool" data-id="' + escapeHtml(dev.id) + '" ' + (state.draftCool.has(dev.id) ? 'checked ' : '') + (!canCool ? 'disabled title="' + disabledCool + '" ' : '') + '/></div>';
+              html += '<div class="col-c"><input type="checkbox" data-edit-role="sensor" data-id="' + escapeHtml(dev.id) + '" ' + (state.draftSensor.has(dev.id) ? 'checked ' : '') + (!canSensor ? 'disabled title="' + disabledSensor + '" ' : '') + '/></div>';
               html += '</div>';
             });
 
@@ -362,26 +461,50 @@
           });
         }
 
-        html += '<div class="editor-actions">';
-        html += '<button type="button" class="btn-secondary" data-action="cancel-edit">Cancel</button>';
-        html += '<button type="button" class="btn-primary" data-action="save-edit" data-device-id="' + escapeHtml(thermostat.deviceId) + '">Save Changes</button>';
-        html += '</div></div>';
-
         return html;
+      }
+
+      function renderEditor(thermostat) {
+        var html = '<div class="editor-panel">';
+        html += '<div class="editor-controls">';
+        html += '<input id="editorSearch" type="search" placeholder="' + escapeHtml(t('pair.searchPlaceholder', 'Search devices or zones...')) + '" value="' + escapeHtml(state.search) + '" />';
+        html += '<label style="font-size:12px;color:#626E7C;display:flex;gap:6px;align-items:center;">';
+        html += '<input id="editorShowAll" type="checkbox" ' + (state.showAll ? 'checked' : '') + ' /> ' + escapeHtml(t('pair.showAllDevices', 'Show all Homey devices (including plugs & switches)'));
+        html += '</label></div>';
+        html += '<div id="editorDeviceList">' + renderEditorDeviceListHtml() + '</div>';
+        html += '<div class="editor-actions">';
+        html += '<button type="button" class="btn-secondary" data-action="cancel-edit">' + escapeHtml(t('settings.cancelButton', 'Cancel')) + '</button>';
+        html += '<button type="button" class="btn-primary" data-action="save-edit" data-device-id="' + escapeHtml(thermostat.deviceId) + '">' + escapeHtml(t('settings.saveChanges', 'Save Changes')) + '</button>';
+        html += '</div></div>';
+        return html;
+      }
+
+      function updateEditorDeviceList() {
+        var listEl = document.getElementById('editorDeviceList');
+        if (listEl) {
+          listEl.innerHTML = renderEditorDeviceListHtml();
+        }
       }
 
       function renderThermostats() {
         if (!state.thermostats || state.thermostats.length === 0) {
-          container.innerHTML = '<div class="empty-state">No virtual thermostats added yet. Add one via <strong>Devices → + → Seasonal Virtual Thermostat</strong>.</div>';
+          container.innerHTML = '<div class="empty-state">' + escapeHtml(t('settings.noThermostats', 'No virtual thermostats added yet. Add one via Devices → + → Seasonal Virtual Thermostat.')) + '</div>';
           return;
         }
 
-        var html = '';
-        state.thermostats.forEach(function (t) {
-          var targetStr = typeof t.targetTemperature === 'number' ? t.targetTemperature.toFixed(1) + '°C' : '—';
-          var measuredStr = typeof t.measureTemperature === 'number' ? t.measureTemperature.toFixed(1) + '°C' : '—';
+        var zoneLabel = t('settings.zoneLabel', 'Zone');
+        var targetLabel = t('settings.targetLabel', 'Target');
+        var measuredLabel = t('settings.measuredLabel', 'Measured');
+        var chipHeat = t('settings.chipHeat', 'Heat');
+        var chipCool = t('settings.chipCool', 'Cool');
+        var chipSensor = t('settings.chipSensor', 'Sensor');
 
-          var controlled = [].concat(t.bindings.heatingDeviceIds || [], t.bindings.coolingDeviceIds || []);
+        var html = '';
+        state.thermostats.forEach(function (item) {
+          var targetStr = typeof item.targetTemperature === 'number' ? item.targetTemperature.toFixed(1) + '°C' : '—';
+          var measuredStr = typeof item.measureTemperature === 'number' ? item.measureTemperature.toFixed(1) + '°C' : '—';
+
+          var controlled = [].concat(item.bindings.heatingDeviceIds || [], item.bindings.coolingDeviceIds || []);
           var warnings = [];
           controlled.forEach(function (id) {
             if (state.duplicateAssignments[id]) {
@@ -393,26 +516,26 @@
           html += '<div class="thermostat-item">';
           html += '<div class="thermostat-top">';
           html += '<div>';
-          html += '<div class="thermostat-name">' + escapeHtml(t.name) + '</div>';
-          html += '<div class="thermostat-meta">Zone: ' + escapeHtml(t.zoneName) + ' · Target: ' + targetStr + ' · Measured: ' + measuredStr + '</div>';
+          html += '<div class="thermostat-name">' + escapeHtml(item.name) + '</div>';
+          html += '<div class="thermostat-meta">' + escapeHtml(zoneLabel + ': ' + item.zoneName + ' · ' + targetLabel + ': ' + targetStr + ' · ' + measuredLabel + ': ' + measuredStr) + '</div>';
           html += '</div>';
-          if (state.editingId !== t.deviceId) {
-            html += '<button type="button" class="btn-secondary" data-action="open-edit" data-device-id="' + escapeHtml(t.deviceId) + '">Edit Devices</button>';
+          if (state.editingId !== item.deviceId) {
+            html += '<button type="button" class="btn-secondary" data-action="open-edit" data-device-id="' + escapeHtml(item.deviceId) + '">' + escapeHtml(t('settings.editDevices', 'Edit Devices')) + '</button>';
           }
           html += '</div>';
 
           html += '<div class="chip-group">';
-          html += renderChips(t.bindings.heatingDeviceIds, 'heat', 'Heat');
-          html += renderChips(t.bindings.coolingDeviceIds, 'cool', 'Cool');
-          html += renderChips(t.bindings.sensorDeviceIds, 'sensor', 'Sensor');
+          html += renderChips(item.bindings.heatingDeviceIds, 'heat', chipHeat);
+          html += renderChips(item.bindings.coolingDeviceIds, 'cool', chipCool);
+          html += renderChips(item.bindings.sensorDeviceIds, 'sensor', chipSensor);
           html += '</div>';
 
           if (warnings.length > 0) {
-            html += '<div class="warn-banner">Assigned to multiple thermostats: ' + escapeHtml(Array.from(new Set(warnings)).join('; ')) + '</div>';
+            html += '<div class="warn-banner">' + escapeHtml(t('settings.duplicateWarning', 'Assigned to multiple thermostats') + ': ' + Array.from(new Set(warnings)).join('; ')) + '</div>';
           }
 
-          if (state.editingId === t.deviceId) {
-            html += renderEditor(t);
+          if (state.editingId === item.deviceId) {
+            html += renderEditor(item);
           }
 
           html += '</div>';
@@ -424,19 +547,14 @@
         if (searchEl) {
           searchEl.addEventListener('input', function (e) {
             state.search = e.target.value || '';
-            renderThermostats();
-            var refocused = document.getElementById('editorSearch');
-            if (refocused) {
-              refocused.focus();
-              refocused.setSelectionRange(refocused.value.length, refocused.value.length);
-            }
+            updateEditorDeviceList();
           });
         }
         var showAllEl = document.getElementById('editorShowAll');
         if (showAllEl) {
           showAllEl.addEventListener('change', function (e) {
             state.showAll = Boolean(e.target.checked);
-            renderThermostats();
+            updateEditorDeviceList();
           });
         }
       }
@@ -444,8 +562,8 @@
       function loadOverview() {
         Homey.api('GET', '/overview', function (err, data) {
           if (err) {
-            container.innerHTML = '<div class="empty-state">Error loading overview: ' + escapeHtml(err.message || String(err)) + '</div>';
-            Homey.ready();
+            container.innerHTML = '<div class="empty-state">' + escapeHtml(t('settings.loadError', 'Error loading overview') + ': ' + (err.message || String(err))) + '</div>';
+            markReadyOnce();
             return;
           }
           state.seasonMode = data.seasonMode || 'heat';
@@ -454,7 +572,7 @@
           state.duplicateAssignments = data.duplicateAssignments || {};
           renderSeasonButtons();
           renderThermostats();
-          Homey.ready();
+          markReadyOnce();
         });
       }
 
@@ -498,14 +616,15 @@
         var deviceId = btn.getAttribute('data-device-id');
 
         if (action === 'open-edit') {
-          var found = state.thermostats.find(function (t) { return t.deviceId === deviceId; });
+          var found = state.thermostats.find(function (item) { return item.deviceId === deviceId; });
           if (!found) return;
           state.editingId = deviceId;
           state.draftHeat = new Set(found.bindings.heatingDeviceIds || []);
           state.draftCool = new Set(found.bindings.coolingDeviceIds || []);
           state.draftSensor = new Set(found.bindings.sensorDeviceIds || []);
           state.search = '';
-          state.showAll = false;
+          var hasClimate = state.devices.some(function (d) { return d.isClimateRelevant; });
+          state.showAll = state.devices.length > 0 && !hasClimate;
           renderThermostats();
         } else if (action === 'cancel-edit') {
           state.editingId = null;
@@ -529,6 +648,8 @@
         }
       });
 
+      applyStaticTranslations();
+      container.innerHTML = '<div class="empty-state">' + escapeHtml(t('settings.loading', 'Loading...')) + '</div>';
       loadOverview();
     }
   </script>

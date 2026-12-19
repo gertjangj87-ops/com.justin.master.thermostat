@@ -23,14 +23,16 @@ class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermost
   public homeyApiService!: HomeyApiService;
   public controller!: ThermostatController;
   private seasonChangedTrigger!: Homey.FlowCardTrigger;
+  private seasonTransitionQueue: Promise<unknown> = Promise.resolve();
 
   public async onInit(): Promise<void> {
     this.log('Seasonal Virtual Thermostat app initializing...');
 
+    const appId = this.homey.manifest?.id || 'com.justin.master.thermostat';
     this.homeyApiService = new HomeyApiService(this.homey, {
       log: (...args) => this.log(...args),
       error: (...args) => this.error(...args),
-    });
+    }, appId);
 
     this.controller = new ThermostatController(this.homeyApiService, {
       log: (...args) => this.log(...args),
@@ -43,23 +45,20 @@ class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermost
       this.homey.settings.set(SETTING_SEASON_MODE, DEFAULT_SEASON_MODE);
     }
 
-    // Eagerly initialize HomeyAPI (errors are logged and retried lazily if Homey is still booting)
-    try {
-      await this.homeyApiService.ensureInitialized();
-      const discovered = await this.homeyApiService.listSelectableDevices();
-      const sample = discovered
-        .slice(0, 5)
-        .map((d) => `${d.name} [${d.class}: ${d.capabilities.join(',')}]`)
-        .join(' | ');
-      this.log(
-        `Startup device check: ${discovered.length} selectable device(s) on platform=${this.homey.platform} v${this.homey.platformVersion}. Sample: ${sample || 'none'}`,
-      );
-    } catch (err) {
-      this.error('Deferred HomeyAPI initialization or device check failed during startup:', err);
-    }
-
+    // Register Flow cards synchronously before any async HomeyAPI warm-up
     this.registerFlowCards();
+
+    // Warm up HomeyAPI in the background without blocking app startup
+    void this.homeyApiService.ensureInitialized().catch((err) => {
+      this.error('Deferred HomeyAPI initialization failed during startup:', err);
+    });
+
     this.log(`Seasonal Virtual Thermostat initialized (season_mode=${this.getSeasonMode()}).`);
+  }
+
+  public async onUninit(): Promise<void> {
+    this.log('Seasonal Virtual Thermostat app shutting down...');
+    this.homeyApiService?.destroy();
   }
 
   public getSeasonMode(): SeasonMode {
@@ -72,6 +71,15 @@ class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermost
       throw new Error(`Invalid season mode: ${String(nextMode)}`);
     }
 
+    const transition = this.seasonTransitionQueue.then(
+      () => this.executeSeasonTransition(nextMode),
+      () => this.executeSeasonTransition(nextMode),
+    );
+    this.seasonTransitionQueue = transition.catch(() => undefined);
+    return transition;
+  }
+
+  private async executeSeasonTransition(nextMode: SeasonMode): Promise<SeasonMode> {
     const previousMode = this.getSeasonMode();
     if (previousMode === nextMode) {
       return nextMode;
@@ -93,13 +101,19 @@ class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermost
 
     // Sync all virtual thermostats and optional season-switch tiles
     const resetOnOff = previousMode === 'cool' && nextMode === 'heat';
-    await Promise.allSettled([
+    const syncResults = await Promise.allSettled([
       ...thermostats.map((device) => device.syncSeasonMode(nextMode, resetOnOff)),
       ...this.getSeasonSwitchDevices().map((device) => device.syncSeasonMode(nextMode)),
     ]);
+    for (const outcome of syncResults) {
+      if (outcome.status === 'rejected') {
+        this.error('Failed to sync device during season mode transition:', outcome.reason);
+      }
+    }
 
     // Trigger Flow card
-    const label = this.homey.__(`season.${nextMode}`) || (nextMode === 'cool' ? 'Cooling (Summer)' : 'Heating (Winter)');
+    const fallbackLabel = nextMode === 'cool' ? 'Cooling (Summer)' : 'Heating (Winter)';
+    const label = this.translate(`season.${nextMode}`, fallbackLabel);
     try {
       await this.seasonChangedTrigger.trigger({ mode: nextMode, label });
     } catch (err) {
@@ -110,10 +124,7 @@ class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermost
   }
 
   public async getOverviewPayload(): Promise<AppOverviewPayload> {
-    const [devices, ownZoneNames] = await Promise.all([
-      this.homeyApiService.listSelectableDevices(),
-      this.homeyApiService.getOwnDeviceZoneNames(),
-    ]);
+    const { devices, ownZoneNames } = await this.homeyApiService.listSelectableDevicesAndOwnZones();
 
     const thermostatDevices = this.getVirtualThermostatDevices();
     const thermostats: ThermostatOverviewItem[] = thermostatDevices.map((device) => {
@@ -125,7 +136,7 @@ class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermost
       return {
         deviceId: id,
         name: device.getName(),
-        zoneName: ownZoneNames.get(id) || 'Unassigned',
+        zoneName: ownZoneNames.get(id) || ownZoneNames.get(device.getId()) || 'Unassigned',
         targetTemperature: typeof targetTemp === 'number' ? targetTemp : null,
         measureTemperature: typeof measureTemp === 'number' ? measureTemp : null,
         onoff: Boolean(onoff),
@@ -161,7 +172,30 @@ class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermost
       throw new Error(`Virtual thermostat "${thermostatId}" not found.`);
     }
 
-    return target.updateBindings(bindings);
+    const ownIds = await this.collectOwnDeviceIds();
+    return target.updateBindings(bindings, ownIds);
+  }
+
+  private async collectOwnDeviceIds(): Promise<Set<string>> {
+    const ids = new Set<string>();
+    for (const device of this.getVirtualThermostatDevices()) {
+      ids.add(device.getThermostatId());
+      ids.add(device.getId());
+    }
+    try {
+      const apiOwnIds = await this.homeyApiService.getOwnDeviceIds();
+      for (const id of apiOwnIds) {
+        ids.add(id);
+      }
+    } catch (err) {
+      this.error('Could not fetch own-app device IDs via HomeyAPI:', err);
+    }
+    return ids;
+  }
+
+  private translate(key: string, fallback: string): string {
+    const translated = this.homey.__(key);
+    return translated && translated !== key ? translated : fallback;
   }
 
   private registerFlowCards(): void {

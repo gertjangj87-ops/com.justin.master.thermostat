@@ -4,9 +4,13 @@ import { AppOverviewPayload, SeasonMode, ThermostatBindings } from './types';
 
 export interface VirtualThermostatDeviceContract {
   getThermostatId(): string;
+  getId(): string;
   getName(): string;
   getBindings(): ThermostatBindings;
-  updateBindings(bindings: Partial<ThermostatBindings>): Promise<ThermostatBindings>;
+  updateBindings(
+    bindings: Partial<ThermostatBindings>,
+    extraExcludeIds?: Set<string>,
+  ): Promise<ThermostatBindings>;
   syncSeasonMode(mode: SeasonMode, resetOnOff?: boolean): Promise<void>;
   getCapabilityValue(capabilityId: string): unknown;
 }

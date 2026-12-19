@@ -50,7 +50,7 @@ export class HomeyApiService implements DeviceGateway {
   private initPromise: Promise<void> | null = null;
   private zonesCache: { map: Map<string, string>; expiresAt: number } | null = null;
 
-  constructor(homey: Homey.Homey, logger: Logger, appId = 'com.virtualthermostat.climate') {
+  constructor(homey: Homey.Homey, logger: Logger, appId = 'com.justin.master.thermostat') {
     this.homey = homey;
     this.logger = logger;
     this.appId = appId;
@@ -72,6 +72,19 @@ export class HomeyApiService implements DeviceGateway {
     return this.initPromise;
   }
 
+  public destroy(): void {
+    if (this.api && typeof this.api.destroy === 'function') {
+      try {
+        this.api.destroy();
+      } catch (err) {
+        this.logger.error('[HomeyApiService] Error destroying HomeyAPI instance:', err);
+      }
+    }
+    this.api = null;
+    this.initPromise = null;
+    this.zonesCache = null;
+  }
+
   public async getZonesMap(forceRefresh = false): Promise<Map<string, string>> {
     await this.ensureInitialized();
     const now = Date.now();
@@ -91,42 +104,82 @@ export class HomeyApiService implements DeviceGateway {
   }
 
   /**
-   * Return all selectable Homey devices (excluding this app's own virtual devices to prevent loops),
-   * enriched with zone names and sorted by zone name then device name.
+   * Fetch all devices and zones in a single pass, returning selectable external devices,
+   * own-app device zone names (keyed by `data.id` and Homey device `id`), and own-app device IDs.
    */
-  public async listSelectableDevices(): Promise<ClimateDeviceInfo[]> {
+  public async listSelectableDevicesAndOwnZones(): Promise<{
+    devices: ClimateDeviceInfo[];
+    ownZoneNames: Map<string, string>;
+    ownDeviceIds: Set<string>;
+  }> {
     await this.ensureInitialized();
     const [rawDevices, zonesMap] = await Promise.all([
       this.api.devices.getDevices() as Promise<Record<string, RawHomeyApiDevice>>,
       this.getZonesMap(true),
     ]);
 
-    const result: ClimateDeviceInfo[] = [];
+    const devices: ClimateDeviceInfo[] = [];
+    const ownZoneNames = new Map<string, string>();
+    const ownDeviceIds = new Set<string>();
     const rawList = Object.values(rawDevices || {});
 
     for (const raw of rawList) {
       if (!raw || !raw.id) continue;
       const driverRef = raw.driverId || '';
       if (isOwnAppDevice(driverRef, this.appId)) {
+        ownDeviceIds.add(raw.id);
+        const zoneName = zonesMap.get(raw.zone) || 'Unassigned';
+        ownZoneNames.set(raw.id, zoneName);
+        const dataId = raw.data?.id;
+        if (dataId) {
+          ownDeviceIds.add(dataId);
+          ownZoneNames.set(dataId, zoneName);
+        }
         continue;
       }
 
-      const normalized = this.normalizeDevice(raw, zonesMap, false);
-      result.push(normalized);
+      devices.push(this.normalizeDevice(raw, zonesMap, false));
     }
 
-    const climateCount = result.filter((d) => d.isClimateRelevant).length;
+    const climateCount = devices.filter((d) => d.isClimateRelevant).length;
     this.logger.log(
-      `[HomeyApiService] Discovered ${result.length} selectable device(s) (${climateCount} climate-relevant, ${rawList.length} total in Homey).`,
+      `[HomeyApiService] Discovered ${devices.length} selectable device(s) (${climateCount} climate-relevant, ${rawList.length} total in Homey).`,
     );
 
-    result.sort((a, b) => {
+    devices.sort((a, b) => {
       const zoneCompare = a.zoneName.localeCompare(b.zoneName);
       if (zoneCompare !== 0) return zoneCompare;
       return a.name.localeCompare(b.name);
     });
 
-    return result;
+    return { devices, ownZoneNames, ownDeviceIds };
+  }
+
+  /**
+   * Return all selectable Homey devices (excluding this app's own virtual devices to prevent loops),
+   * enriched with zone names and sorted by zone name then device name.
+   */
+  public async listSelectableDevices(): Promise<ClimateDeviceInfo[]> {
+    const { devices } = await this.listSelectableDevicesAndOwnZones();
+    return devices;
+  }
+
+  /**
+   * Return all device IDs (Homey IDs and `data.id`s) belonging to this app.
+   */
+  public async getOwnDeviceIds(): Promise<Set<string>> {
+    await this.ensureInitialized();
+    const rawDevices = (await this.api.devices.getDevices()) as Record<string, RawHomeyApiDevice>;
+    const ownIds = new Set<string>();
+    for (const raw of Object.values(rawDevices || {})) {
+      if (!raw || !raw.id) continue;
+      if (!isOwnAppDevice(raw.driverId || '', this.appId)) continue;
+      ownIds.add(raw.id);
+      if (raw.data?.id) {
+        ownIds.add(raw.data.id);
+      }
+    }
+    return ownIds;
   }
 
   public async getDevice(deviceId: string): Promise<ClimateDeviceInfo | null> {
@@ -143,35 +196,6 @@ export class HomeyApiService implements DeviceGateway {
       this.logger.error(`[HomeyApiService] Could not fetch device ${deviceId}: ${message}`);
       return null;
     }
-  }
-
-  public async getDeviceZoneName(deviceId: string): Promise<string> {
-    const device = await this.getDevice(deviceId);
-    return device?.zoneName || 'Unknown Zone';
-  }
-
-  /**
-   * Map this app's own device `data.id` values to their current Homey zone names
-   * for display in the App Settings overview.
-   */
-  public async getOwnDeviceZoneNames(): Promise<Map<string, string>> {
-    await this.ensureInitialized();
-    const [rawDevices, zonesMap] = await Promise.all([
-      this.api.devices.getDevices() as Promise<Record<string, RawHomeyApiDevice>>,
-      this.getZonesMap(true),
-    ]);
-
-    const result = new Map<string, string>();
-    for (const raw of Object.values(rawDevices)) {
-      if (!raw) continue;
-      const driverRef = raw.driverId || '';
-      if (!isOwnAppDevice(driverRef, this.appId)) continue;
-      const dataId = raw.data?.id;
-      if (dataId) {
-        result.set(dataId, zonesMap.get(raw.zone) || 'Unassigned');
-      }
-    }
-    return result;
   }
 
   public async setCapabilityValue(
