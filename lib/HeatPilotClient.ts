@@ -3,6 +3,7 @@ import {
   HeatPilotEvaluateRequest,
   HeatPilotEvaluateResponse,
   HeatPilotHealthResponse,
+  HeatPilotOverrideMode,
 } from './types';
 
 export const HEATPILOT_DEFAULT_URL = 'http://192.168.1.62:8090';
@@ -64,31 +65,43 @@ export function supportsHeatThermostatMode(
 }
 
 export interface HeatPilotHttpClient {
-  checkHealth(baseUrl: string): Promise<HeatPilotHealthResponse>;
+  checkHealth(baseUrl: string, timeoutMs?: number): Promise<HeatPilotHealthResponse>;
   evaluate(
     baseUrl: string,
     apiKey: string,
     payload: HeatPilotEvaluateRequest,
+    timeoutMs?: number,
   ): Promise<HeatPilotEvaluateResponse>;
+  setOverride(
+    baseUrl: string,
+    apiKey: string,
+    mode: HeatPilotOverrideMode,
+    durationMinutes?: number,
+    timeoutMs?: number,
+  ): Promise<void>;
 }
 
 type FetchLike = typeof fetch;
 
 export class HeatPilotClient implements HeatPilotHttpClient {
   private readonly fetchFn: FetchLike;
-  private readonly timeoutMs: number;
+  private readonly defaultTimeoutMs: number;
 
   constructor(fetchFn: FetchLike = globalThis.fetch, timeoutMs = HEATPILOT_TIMEOUT_MS) {
     this.fetchFn = fetchFn;
-    this.timeoutMs = timeoutMs;
+    this.defaultTimeoutMs = timeoutMs;
   }
 
-  public async checkHealth(baseUrl: string): Promise<HeatPilotHealthResponse> {
+  public async checkHealth(baseUrl: string, timeoutMs?: number): Promise<HeatPilotHealthResponse> {
     const normalized = normalizeHeatPilotUrl(baseUrl);
-    const data = await this.requestJson(`${normalized}/health`, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-    });
+    const data = await this.requestJson(
+      `${normalized}/health`,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      },
+      timeoutMs,
+    );
 
     if (!data || typeof data !== 'object' || typeof (data as Record<string, unknown>).status !== 'string') {
       throw new HeatPilotApiError('Invalid health response from HeatPilot.');
@@ -101,6 +114,7 @@ export class HeatPilotClient implements HeatPilotHttpClient {
     baseUrl: string,
     apiKey: string,
     payload: HeatPilotEvaluateRequest,
+    timeoutMs?: number,
   ): Promise<HeatPilotEvaluateResponse> {
     const normalized = normalizeHeatPilotUrl(baseUrl);
     const headers: Record<string, string> = {
@@ -111,11 +125,15 @@ export class HeatPilotClient implements HeatPilotHttpClient {
       headers['X-API-Key'] = apiKey;
     }
 
-    const data = await this.requestJson(`${normalized}/api/v1/evaluate`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-    });
+    const data = await this.requestJson(
+      `${normalized}/api/v1/evaluate`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+      },
+      timeoutMs,
+    );
 
     const record = data as Record<string, unknown> | null;
     if (
@@ -151,9 +169,44 @@ export class HeatPilotClient implements HeatPilotHttpClient {
     };
   }
 
-  private async requestJson(url: string, init: RequestInit): Promise<unknown> {
+  public async setOverride(
+    baseUrl: string,
+    apiKey: string,
+    mode: HeatPilotOverrideMode,
+    durationMinutes = 60,
+    timeoutMs?: number,
+  ): Promise<void> {
+    const normalized = normalizeHeatPilotUrl(baseUrl);
+    const clampedDuration = Math.max(5, Math.min(1440, Math.round(durationMinutes)));
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    };
+    if (apiKey) {
+      headers['X-API-Key'] = apiKey;
+    }
+
+    await this.requestJson(
+      `${normalized}/api/v1/override`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          mode,
+          duration_minutes: clampedDuration,
+        }),
+      },
+      timeoutMs,
+    );
+  }
+
+  private async requestJson(url: string, init: RequestInit, timeoutMs?: number): Promise<unknown> {
+    const effectiveTimeout =
+      typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+        ? Math.min(HEATPILOT_TIMEOUT_MS, Math.max(500, Math.round(timeoutMs)))
+        : this.defaultTimeoutMs;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), effectiveTimeout);
 
     try {
       const response = await this.fetchFn(url, {

@@ -12,10 +12,13 @@ export type HeatPilotMode =
   | 'SHADOW_DUAL'
   | 'ERROR';
 
+export type HeatPilotOverrideMode = 'DUAL' | 'OFF' | 'AUTO';
+
 export interface HeatPilotSettings {
   enabled: boolean;
   url: string;
   apiKey: string;
+  timeoutMs: number;
   pollIntervalMin: number;
   homeState: HeatPilotHomeState;
 }

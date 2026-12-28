@@ -16,6 +16,7 @@ import {
   HeatPilotHealthResponse,
   HeatPilotHomeState,
   HeatPilotMode,
+  HeatPilotOverrideMode,
   HeatPilotSettings,
   HeatPilotThermostatConfig,
   SeasonMode,
@@ -224,6 +225,13 @@ class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermost
     return this.heatPilot.setHomeState(state);
   }
 
+  public async setHeatPilotOverride(
+    mode: HeatPilotOverrideMode,
+    durationMinutes = 60,
+  ): Promise<void> {
+    await this.heatPilot.setOverride(mode, durationMinutes);
+  }
+
   public async testHeatPilotConnection(urlOverride?: string): Promise<HeatPilotHealthResponse> {
     return this.heatPilot.testConnection(urlOverride);
   }
@@ -355,6 +363,19 @@ class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermost
         }
         const active = args.active === true || args.active === 'true';
         await this.updateThermostatHeatPilotConfig(targetId, { satelliteActive: active });
+      },
+    );
+
+    const hpSetOverrideAction = this.homey.flow.getActionCard('heatpilot_set_override');
+    hpSetOverrideAction.registerRunListener(
+      async (args: { mode?: HeatPilotOverrideMode; duration?: number }) => {
+        if (args.mode !== 'DUAL' && args.mode !== 'OFF' && args.mode !== 'AUTO') {
+          throw new Error(`Invalid override mode: ${String(args.mode)}`);
+        }
+        const duration = typeof args.duration === 'number' && Number.isFinite(args.duration)
+          ? args.duration
+          : 60;
+        await this.setHeatPilotOverride(args.mode, duration);
       },
     );
   }
