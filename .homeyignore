@@ -1,0 +1,7 @@
+.github/
+docs/
+scripts/
+tests/
+CONTRIBUTING.md
+.DS_Store
+*.log
