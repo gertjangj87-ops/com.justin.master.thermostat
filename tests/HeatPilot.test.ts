@@ -28,7 +28,7 @@ function makeDevice(overrides: Partial<ClimateDeviceInfo> & { id: string }): Cli
   return {
     name: overrides.id,
     zoneId: 'z1',
-    zoneName: 'Woonkamer',
+    zoneName: 'Living Room',
     class: 'airconditioning',
     driverId: 'homey:app:com.daikin:ac',
     available: true,
@@ -114,7 +114,7 @@ function makeDualResponse(overrides: Partial<HeatPilotEvaluateResponse> = {}): H
     dry_run: false,
     mode: 'DUAL',
     reason_code: 'dual_economical',
-    reason: 'Airco 60% goedkoper dan Eneco',
+    reason: 'AC 60% cheaper than district heating',
     ac_enabled: true,
     ac_target_c: 19.4,
     blocking_room: null,
@@ -236,7 +236,7 @@ describe('HeatPilotClient & helpers', () => {
 
     const payload = {
       home_state: 'wakker' as const,
-      reference_room: { name: 'Woonkamer', temp_c: 19.6, target_c: 20.5 },
+      reference_room: { name: 'Living Room', temp_c: 19.6, target_c: 20.5 },
       satellite_rooms: [],
     };
     await expect(client.evaluate('http://192.168.1.62:8090', 'wrong', payload)).rejects.toMatchObject({
@@ -257,7 +257,7 @@ describe('HeatPilotCoordinator', () => {
   it('makes zero network calls when heatpilot_enabled is false', async () => {
     const ref = makeFakeThermostat({
       id: 'vt-living',
-      name: 'Woonkamer',
+      name: 'Living Room',
       temp: 19.5,
       target: 20.5,
       bindings: { heatingDeviceIds: ['eneco-1'], coolingDeviceIds: ['ac-living'] },
@@ -280,7 +280,7 @@ describe('HeatPilotCoordinator', () => {
     const ac = makeDevice({ id: 'ac-living' });
     const ref = makeFakeThermostat({
       id: 'vt-living',
-      name: 'Woonkamer',
+      name: 'Living Room',
       temp: 19.5,
       target: 20.5,
       bindings: { heatingDeviceIds: ['eneco-1'], coolingDeviceIds: ['ac-living'] },
@@ -313,7 +313,7 @@ describe('HeatPilotCoordinator', () => {
     });
     const ref = makeFakeThermostat({
       id: 'vt-living',
-      name: 'Woonkamer',
+      name: 'Living Room',
       temp: 19.6,
       target: 20.5,
       bindings: { heatingDeviceIds: ['eneco-1'], coolingDeviceIds: ['ac-living', 'ac-cool-only'] },
@@ -326,7 +326,7 @@ describe('HeatPilotCoordinator', () => {
     });
     const sat = makeFakeThermostat({
       id: 'vt-office',
-      name: 'Kantoor 1',
+      name: 'Office 1',
       temp: 19.8,
       target: 20.0,
       hp: { role: 'satellite', satelliteActive: true },
@@ -347,8 +347,8 @@ describe('HeatPilotCoordinator', () => {
       '',
       {
         home_state: 'wakker',
-        reference_room: { name: 'Woonkamer', temp_c: 19.6, target_c: 20.5 },
-        satellite_rooms: [{ name: 'Kantoor 1', temp_c: 19.8, target_c: 20.0, active: true }],
+        reference_room: { name: 'Living Room', temp_c: 19.6, target_c: 20.5 },
+        satellite_rooms: [{ name: 'Office 1', temp_c: 19.8, target_c: 20.0, active: true }],
       },
       5000,
     );
@@ -375,7 +375,7 @@ describe('HeatPilotCoordinator', () => {
     const ac = makeDevice({ id: 'ac-living' });
     const ref = makeFakeThermostat({
       id: 'vt-living',
-      name: 'Woonkamer',
+      name: 'Living Room',
       temp: 20.5,
       target: 20.5,
       bindings: { coolingDeviceIds: ['ac-living'] },
@@ -391,7 +391,7 @@ describe('HeatPilotCoordinator', () => {
       },
       devices: [ac],
       thermostats: [ref],
-      evaluateMock: vi.fn(async () => makeDualResponse({ dry_run: false, mode: 'OFF', ac_enabled: false, reason: 'Slapen' })),
+      evaluateMock: vi.fn(async () => makeDualResponse({ dry_run: false, mode: 'OFF', ac_enabled: false, reason: 'Sleeping' })),
     });
 
     await coordinator.evaluateNow();
@@ -410,7 +410,7 @@ describe('HeatPilotCoordinator', () => {
     const ac = makeDevice({ id: 'ac-living' });
     const ref = makeFakeThermostat({
       id: 'vt-living',
-      name: 'Woonkamer',
+      name: 'Living Room',
       temp: 19.5,
       target: 20.5,
       bindings: { coolingDeviceIds: ['ac-living'] },
@@ -456,7 +456,7 @@ describe('HeatPilotCoordinator', () => {
     const ac = makeDevice({ id: 'ac-living' });
     const ref = makeFakeThermostat({
       id: 'vt-living',
-      name: 'Woonkamer',
+      name: 'Living Room',
       temp: 19.5,
       target: 20.5,
       bindings: { coolingDeviceIds: ['ac-living'] },
@@ -485,7 +485,7 @@ describe('HeatPilotCoordinator', () => {
     const ac = makeDevice({ id: 'ac-living' });
     const ref = makeFakeThermostat({
       id: 'vt-living',
-      name: 'Woonkamer',
+      name: 'Living Room',
       temp: 19.5,
       target: 20.5,
       bindings: { coolingDeviceIds: ['ac-living'] },
@@ -521,7 +521,7 @@ describe('HeatPilotCoordinator', () => {
     const idleAc = makeDevice({ id: 'ac-idle' });
     const ref = makeFakeThermostat({
       id: 'vt-living',
-      name: 'Woonkamer',
+      name: 'Living Room',
       temp: 19.5,
       target: 20.5,
       bindings: { coolingDeviceIds: ['ac-dry', 'ac-idle'] },
