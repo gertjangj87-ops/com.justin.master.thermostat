@@ -406,6 +406,11 @@
     </div>
 
     <div class="hp-field">
+      <label id="hpTimeoutLabel" for="hpTimeoutMs">HTTP Timeout (ms, 1000–5000)</label>
+      <input id="hpTimeoutMs" type="number" min="1000" max="5000" step="500" value="5000" />
+    </div>
+
+    <div class="hp-field">
       <label id="hpHomeStateLabel" for="hpHomeState">Home State</label>
       <select id="hpHomeState">
         <option value="wakker">Awake (wakker)</option>
@@ -448,6 +453,7 @@
             enabled: false,
             url: 'http://192.168.1.62:8090',
             apiKey: '',
+            timeoutMs: 5000,
             pollIntervalMin: 15,
             homeState: 'wakker',
           },
@@ -468,6 +474,7 @@
       var hpEnabledEl = document.getElementById('hpEnabled');
       var hpUrlEl = document.getElementById('hpUrl');
       var hpApiKeyEl = document.getElementById('hpApiKey');
+      var hpTimeoutEl = document.getElementById('hpTimeoutMs');
       var hpPollEl = document.getElementById('hpPollInterval');
       var hpHomeStateEl = document.getElementById('hpHomeState');
       var hpSaveBtn = document.getElementById('hpSaveBtn');
@@ -515,6 +522,7 @@
         document.getElementById('hpUrlLabel').textContent = t('heatpilot.urlLabel', 'HeatPilot Base URL');
         document.getElementById('hpApiKeyLabel').textContent = t('heatpilot.apiKeyLabel', 'API Key (X-API-Key)');
         document.getElementById('hpPollLabel').textContent = t('heatpilot.pollIntervalLabel', 'Poll Interval (minutes, 5–60)');
+        document.getElementById('hpTimeoutLabel').textContent = t('heatpilot.timeoutLabel', 'HTTP Timeout (ms, 1000–5000)');
         document.getElementById('hpHomeStateLabel').textContent = t('heatpilot.homeStateLabel', 'Home State');
         hpSaveBtn.textContent = t('heatpilot.saveSettings', 'Save HeatPilot Settings');
         hpTestBtn.textContent = t('heatpilot.testConnection', 'Test Connection');
@@ -538,6 +546,7 @@
         hpEnabledEl.checked = Boolean(s.enabled);
         hpUrlEl.value = s.url || 'http://192.168.1.62:8090';
         hpApiKeyEl.value = s.apiKey || '';
+        hpTimeoutEl.value = String(s.timeoutMs || 5000);
         hpPollEl.value = String(s.pollIntervalMin || 15);
         hpHomeStateEl.value = s.homeState || 'wakker';
 
@@ -1105,6 +1114,7 @@
           enabled: Boolean(hpEnabledEl.checked),
           url: (hpUrlEl.value || '').trim(),
           apiKey: hpApiKeyEl.value || '',
+          timeoutMs: Number(hpTimeoutEl.value || 5000),
           pollIntervalMin: Number(hpPollEl.value || 15),
           homeState: hpHomeStateEl.value || 'wakker',
         };

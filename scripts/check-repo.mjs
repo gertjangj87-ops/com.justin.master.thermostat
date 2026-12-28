@@ -14,6 +14,7 @@ const jsonFiles = [
   '.homeycompose/capabilities/heatpilot_reason.json',
   '.homeycompose/flow/actions/set_season_mode.json',
   '.homeycompose/flow/actions/heatpilot_set_home_state.json',
+  '.homeycompose/flow/actions/heatpilot_set_override.json',
   '.homeycompose/flow/actions/heatpilot_set_satellite_active.json',
   '.homeycompose/flow/conditions/season_mode_is.json',
   '.homeycompose/flow/conditions/heatpilot_mode_is.json',

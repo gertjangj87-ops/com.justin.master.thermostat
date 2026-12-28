@@ -1,6 +1,7 @@
 import { VirtualThermostatDeviceContract } from './AppContract';
 import {
   HEATPILOT_DEFAULT_URL,
+  HEATPILOT_TIMEOUT_MS,
   HeatPilotApiError,
   HeatPilotHttpClient,
   normalizeHeatPilotUrl,
@@ -14,6 +15,7 @@ import {
   HeatPilotHealthResponse,
   HeatPilotHomeState,
   HeatPilotMode,
+  HeatPilotOverrideMode,
   HeatPilotSettings,
   HeatPilotStatusSnapshot,
   Logger,
@@ -23,6 +25,7 @@ import {
 export const SETTING_HEATPILOT_ENABLED = 'heatpilot_enabled';
 export const SETTING_HEATPILOT_URL = 'heatpilot_url';
 export const SETTING_HEATPILOT_API_KEY = 'heatpilot_api_key';
+export const SETTING_HEATPILOT_TIMEOUT_MS = 'heatpilot_timeout_ms';
 export const SETTING_HEATPILOT_POLL_INTERVAL_MIN = 'heatpilot_poll_interval_min';
 export const SETTING_HEATPILOT_HOME_STATE = 'heatpilot_home_state';
 export const SETTING_HEATPILOT_DUAL_ACTIVE = 'heatpilot_dual_active';
@@ -89,6 +92,7 @@ export class HeatPilotCoordinator {
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private evaluating = false;
   private pendingEvaluate = false;
+  private activeEvaluationPromise: Promise<void> | null = null;
   private destroyed = false;
 
   private consecutiveFailures = 0;
@@ -109,8 +113,16 @@ export class HeatPilotCoordinator {
     const rawEnabled = this.deps.settings.get(SETTING_HEATPILOT_ENABLED);
     const rawUrl = this.deps.settings.get(SETTING_HEATPILOT_URL);
     const rawApiKey = this.deps.settings.get(SETTING_HEATPILOT_API_KEY);
+    const rawTimeout = this.deps.settings.get(SETTING_HEATPILOT_TIMEOUT_MS);
     const rawInterval = this.deps.settings.get(SETTING_HEATPILOT_POLL_INTERVAL_MIN);
     const rawHomeState = this.deps.settings.get(SETTING_HEATPILOT_HOME_STATE);
+
+    const parsedTimeout = typeof rawTimeout === 'number'
+      ? rawTimeout
+      : Number(rawTimeout ?? HEATPILOT_TIMEOUT_MS);
+    const timeoutMs = Number.isFinite(parsedTimeout)
+      ? Math.max(1000, Math.min(HEATPILOT_TIMEOUT_MS, Math.round(parsedTimeout)))
+      : HEATPILOT_TIMEOUT_MS;
 
     const parsedInterval = typeof rawInterval === 'number'
       ? rawInterval
@@ -128,6 +140,7 @@ export class HeatPilotCoordinator {
       enabled: rawEnabled === true,
       url: typeof rawUrl === 'string' && rawUrl.trim() ? rawUrl.trim() : HEATPILOT_DEFAULT_URL,
       apiKey: typeof rawApiKey === 'string' ? rawApiKey : '',
+      timeoutMs,
       pollIntervalMin,
       homeState,
     };
@@ -148,6 +161,13 @@ export class HeatPilotCoordinator {
     }
     if (partial.apiKey !== undefined) {
       this.deps.settings.set(SETTING_HEATPILOT_API_KEY, String(partial.apiKey));
+    }
+    if (partial.timeoutMs !== undefined) {
+      const num = Number(partial.timeoutMs);
+      if (!Number.isFinite(num) || num < 1000 || num > HEATPILOT_TIMEOUT_MS) {
+        throw new Error(`HTTP timeout must be between 1000 and ${HEATPILOT_TIMEOUT_MS} ms.`);
+      }
+      this.deps.settings.set(SETTING_HEATPILOT_TIMEOUT_MS, Math.round(num));
     }
     if (partial.pollIntervalMin !== undefined) {
       const num = Number(partial.pollIntervalMin);
@@ -196,10 +216,28 @@ export class HeatPilotCoordinator {
   }
 
   public async testConnection(urlOverride?: string): Promise<HeatPilotHealthResponse> {
+    const settings = this.getSettings();
     const url = urlOverride !== undefined && urlOverride.trim()
       ? urlOverride.trim()
-      : this.getSettings().url;
-    return this.deps.client.checkHealth(url);
+      : settings.url;
+    return this.deps.client.checkHealth(url, settings.timeoutMs);
+  }
+
+  public async setOverride(
+    mode: HeatPilotOverrideMode,
+    durationMinutes = 60,
+  ): Promise<void> {
+    const settings = this.getSettings();
+    await this.deps.client.setOverride(
+      settings.url,
+      settings.apiKey,
+      mode,
+      durationMinutes,
+      settings.timeoutMs,
+    );
+    if (settings.enabled && this.deps.getSeasonMode() === 'heat') {
+      await this.evaluateNow();
+    }
   }
 
   public getStatusSnapshot(): HeatPilotStatusSnapshot {
@@ -345,21 +383,27 @@ export class HeatPilotCoordinator {
 
   public async evaluateNow(): Promise<void> {
     if (this.destroyed) return;
-    if (this.evaluating) {
+    if (this.evaluating && this.activeEvaluationPromise) {
       this.pendingEvaluate = true;
+      await this.activeEvaluationPromise;
       return;
     }
 
     this.evaluating = true;
-    try {
-      await this.runSingleEvaluation();
-    } finally {
-      this.evaluating = false;
-      if (this.pendingEvaluate && !this.destroyed) {
-        this.pendingEvaluate = false;
-        await this.evaluateNow();
+    const runLoop = (async () => {
+      try {
+        do {
+          this.pendingEvaluate = false;
+          await this.runSingleEvaluation();
+        } while (this.pendingEvaluate && !this.destroyed);
+      } finally {
+        this.evaluating = false;
+        this.activeEvaluationPromise = null;
       }
-    }
+    })();
+
+    this.activeEvaluationPromise = runLoop;
+    await runLoop;
   }
 
   private async runSingleEvaluation(): Promise<void> {
@@ -430,7 +474,12 @@ export class HeatPilotCoordinator {
     };
 
     try {
-      const response = await this.deps.client.evaluate(settings.url, settings.apiKey, payload);
+      const response = await this.deps.client.evaluate(
+        settings.url,
+        settings.apiKey,
+        payload,
+        settings.timeoutMs,
+      );
       this.consecutiveFailures = 0;
       this.lastSuccessAt = this.deps.timers.now();
       this.lastDecision = response;
@@ -530,12 +579,21 @@ export class HeatPilotCoordinator {
           continue;
         }
 
+        // Do not overwrite an actively running manual cool/dry session on the physical AC
+        const currentOn = device.capabilitiesObj?.onoff?.value;
+        const currentMode = device.capabilitiesObj?.thermostat_mode?.value;
+        if (currentOn === true && (currentMode === 'cool' || currentMode === 'dry')) {
+          this.deps.logger.log(
+            `[HeatPilot] Skipping device ${deviceId} (${device.name}): currently active in "${String(currentMode)}" mode.`,
+          );
+          continue;
+        }
+
         const last = this.lastAppliedAcState.get(deviceId) ?? {};
         const nextState: AppliedAcState = { ...last };
 
         // 1. Mode -> 'heat'
         if (hasThermostatMode) {
-          const currentMode = device.capabilitiesObj?.thermostat_mode?.value;
           if (last.mode !== 'heat' && currentMode !== 'heat') {
             await this.deps.gateway.setCapabilityValue(deviceId, 'thermostat_mode', 'heat');
           }
@@ -559,9 +617,9 @@ export class HeatPilotCoordinator {
           nextState.target = clamped;
         }
 
-        // 3. Optional quiet fan mode (best-effort)
+        // 3. Optional quiet fan mode (best-effort; falls back to response.ac_fan_mode when fanCapability is set)
         const fanCap = config.fanCapability.trim();
-        const fanVal = config.fanQuietValue.trim();
+        const fanVal = config.fanQuietValue.trim() || (response.ac_fan_mode ?? '').trim();
         if (fanCap && fanVal && device.capabilities.includes(fanCap) && last.fan !== fanVal) {
           try {
             await this.deps.gateway.setCapabilityValue(deviceId, fanCap, fanVal);
@@ -576,7 +634,6 @@ export class HeatPilotCoordinator {
 
         // 4. Power on
         if (device.capabilities.includes('onoff')) {
-          const currentOn = device.capabilitiesObj?.onoff?.value;
           if (last.onoff !== true && currentOn !== true) {
             await this.deps.gateway.setCapabilityValue(deviceId, 'onoff', true);
           }

@@ -472,7 +472,7 @@ describe('SeasonalVirtualThermostatApp & HomeyApiService & API', () => {
 
     await app.onInit();
     expect(conditionCard.registerRunListener).toHaveBeenCalledTimes(2);
-    expect(actionCard.registerRunListener).toHaveBeenCalledTimes(3);
+    expect(actionCard.registerRunListener).toHaveBeenCalledTimes(4);
 
     // Make turnOffCoolingDevices slow to test concurrency serialization
     vi.spyOn(app.controller, 'turnOffCoolingDevices').mockImplementationOnce(

@@ -5,6 +5,7 @@ import {
   HeatPilotHealthResponse,
   HeatPilotHomeState,
   HeatPilotMode,
+  HeatPilotOverrideMode,
   HeatPilotSettings,
   HeatPilotThermostatConfig,
   SeasonMode,
@@ -44,6 +45,7 @@ export interface SeasonalThermostatAppContract {
   getHeatPilotSettings(): HeatPilotSettings;
   updateHeatPilotSettings(partial: Partial<HeatPilotSettings>): Promise<HeatPilotSettings>;
   setHeatPilotHomeState(state: HeatPilotHomeState): Promise<HeatPilotHomeState>;
+  setHeatPilotOverride(mode: HeatPilotOverrideMode, durationMinutes?: number): Promise<void>;
   testHeatPilotConnection(urlOverride?: string): Promise<HeatPilotHealthResponse>;
   updateThermostatHeatPilotConfig(
     thermostatId: string,

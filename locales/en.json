@@ -70,6 +70,7 @@
     "urlLabel": "HeatPilot Base URL",
     "apiKeyLabel": "API Key (X-API-Key)",
     "pollIntervalLabel": "Poll Interval (minutes, 5–60)",
+    "timeoutLabel": "HTTP Timeout (ms, 1000–5000)",
     "homeStateLabel": "Home State",
     "homeStates": {
       "wakker": "Awake (wakker)",

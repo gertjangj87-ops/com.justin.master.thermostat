@@ -1,0 +1,59 @@
+{
+  "id": "heatpilot_set_override",
+  "title": {
+    "en": "Set HeatPilot override to [[mode]] for [[duration]] minutes",
+    "nl": "Zet HeatPilot override op [[mode]] voor [[duration]] minuten"
+  },
+  "titleFormatted": {
+    "en": "Set HeatPilot override to [[mode]] for [[duration]] minutes",
+    "nl": "Zet HeatPilot override op [[mode]] voor [[duration]] minuten"
+  },
+  "args": [
+    {
+      "name": "mode",
+      "type": "dropdown",
+      "title": {
+        "en": "Override mode",
+        "nl": "Override-modus"
+      },
+      "values": [
+        {
+          "id": "OFF",
+          "label": {
+            "en": "Force OFF",
+            "nl": "Forceer UIT (OFF)"
+          }
+        },
+        {
+          "id": "DUAL",
+          "label": {
+            "en": "Force DUAL",
+            "nl": "Forceer DUAL"
+          }
+        },
+        {
+          "id": "AUTO",
+          "label": {
+            "en": "Clear override (AUTO)",
+            "nl": "Override opheffen (AUTO)"
+          }
+        }
+      ]
+    },
+    {
+      "name": "duration",
+      "type": "number",
+      "title": {
+        "en": "Duration (minutes)",
+        "nl": "Duur (minuten)"
+      },
+      "min": 5,
+      "max": 1440,
+      "step": 5,
+      "placeholder": {
+        "en": "60",
+        "nl": "60"
+      }
+    }
+  ]
+}

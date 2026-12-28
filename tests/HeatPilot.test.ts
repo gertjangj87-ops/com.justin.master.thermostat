@@ -154,10 +154,12 @@ function createHarness(opts: {
 
   const evaluateMock = opts.evaluateMock ?? vi.fn(async () => makeDualResponse());
   const checkHealthMock = opts.checkHealthMock ?? vi.fn(async () => ({ status: 'ok', dry_run: true }));
+  const setOverrideMock = vi.fn(async () => undefined);
 
   const client: HeatPilotHttpClient = {
     evaluate: evaluateMock,
     checkHealth: checkHealthMock,
+    setOverride: setOverrideMock,
   };
 
   const coordinator = new HeatPilotCoordinator({
@@ -190,6 +192,7 @@ function createHarness(opts: {
     gateway,
     evaluateMock,
     checkHealthMock,
+    setOverrideMock,
     modeTriggers,
     setSeason: (m: SeasonMode) => { seasonMode = m; },
     advanceNow: (ms: number) => { currentNow += ms; },
@@ -347,6 +350,7 @@ describe('HeatPilotCoordinator', () => {
         reference_room: { name: 'Woonkamer', temp_c: 19.6, target_c: 20.5 },
         satellite_rooms: [{ name: 'Kantoor 1', temp_c: 19.8, target_c: 20.0, active: true }],
       },
+      5000,
     );
 
     // 19.4 clamped to step 1 -> 19; fan_mode -> quiet; cool-only AC skipped; Eneco untouched
@@ -502,6 +506,57 @@ describe('HeatPilotCoordinator', () => {
     expect(calls).toEqual([{ deviceId: 'ac-living', capabilityId: 'onoff', value: false }]);
     expect(store.get(SETTING_HEATPILOT_DUAL_ACTIVE)).toBe(false);
     expect(ref.getMode()).toBe('DISABLED');
+    coordinator.destroy();
+  });
+
+  it('does not overwrite an AC actively running in cool/dry mode, falls back to ac_fan_mode, and supports POST /api/v1/override', async () => {
+    const busyDryAc = makeDevice({
+      id: 'ac-dry',
+      capabilitiesObj: {
+        onoff: { value: true },
+        target_temperature: { min: 18, max: 30, step: 1, value: 21 },
+        thermostat_mode: { value: 'dry', values: [{ id: 'cool' }, { id: 'dry' }, { id: 'heat' }] },
+      },
+    });
+    const idleAc = makeDevice({ id: 'ac-idle' });
+    const ref = makeFakeThermostat({
+      id: 'vt-living',
+      name: 'Woonkamer',
+      temp: 19.5,
+      target: 20.5,
+      bindings: { coolingDeviceIds: ['ac-dry', 'ac-idle'] },
+      hp: {
+        role: 'reference',
+        dualAcDeviceIds: ['ac-dry', 'ac-idle'],
+        fanCapability: 'fan_mode',
+        fanQuietValue: '',
+      },
+    });
+
+    const { coordinator, calls, setOverrideMock, evaluateMock } = createHarness({
+      initialSettings: { [SETTING_HEATPILOT_ENABLED]: true },
+      devices: [busyDryAc, idleAc],
+      thermostats: [ref],
+      evaluateMock: vi.fn(async () => makeDualResponse({ dry_run: false, mode: 'DUAL', ac_target_c: 19.5, ac_fan_mode: 'quiet' })),
+    });
+
+    await coordinator.updateSettings({ timeoutMs: 3000 });
+    await coordinator.evaluateNow();
+
+    // ac-dry (active in dry mode) must be untouched; ac-idle uses ac_fan_mode fallback 'quiet'
+    expect(calls.filter((c) => c.deviceId === 'ac-dry')).toEqual([]);
+    expect(calls.filter((c) => c.deviceId === 'ac-idle')).toEqual([
+      { deviceId: 'ac-idle', capabilityId: 'thermostat_mode', value: 'heat' },
+      { deviceId: 'ac-idle', capabilityId: 'target_temperature', value: 20 },
+      { deviceId: 'ac-idle', capabilityId: 'fan_mode', value: 'quiet' },
+      { deviceId: 'ac-idle', capabilityId: 'onoff', value: true },
+    ]);
+
+    // setOverride forwards timeoutMs and immediately re-evaluates
+    evaluateMock.mockClear();
+    await coordinator.setOverride('OFF', 120);
+    expect(setOverrideMock).toHaveBeenCalledWith('http://192.168.1.62:8090', '', 'OFF', 120, 3000);
+    expect(evaluateMock).toHaveBeenCalledTimes(1);
     coordinator.destroy();
   });
 });
