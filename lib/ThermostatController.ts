@@ -66,7 +66,7 @@ export function isClimateRelevantDevice(
  * Exclude devices belonging to this app so users cannot bind a virtual thermostat
  * to itself or to another virtual thermostat (preventing infinite control loops).
  */
-export function isOwnAppDevice(driverId: string | undefined, appId = 'com.justin.master.thermostat'): boolean {
+export function isOwnAppDevice(driverId: string | undefined, appId = 'com.venuspilot.master.thermostat'): boolean {
   if (!driverId) return false;
   const prefix = `homey:app:${appId}`;
   return driverId === prefix || driverId.startsWith(`${prefix}:`);

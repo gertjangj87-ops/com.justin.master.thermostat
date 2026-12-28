@@ -1,4 +1,4 @@
-# Seasonal Virtual Thermostat — Git Way of Working & Release Process
+# VenusPilot Master Thermostat — Git Way of Working & Release Process
 
 This repository controls heating and cooling devices in a live Homey Pro smart home. The Git workflow is intentionally **KISS** (simple enough for solo maintainers and community contributors alike, strict enough that untested experiments never land on a live Homey Pro).
 
@@ -31,7 +31,7 @@ flowchart LR
 
 ## 2. Versioning & Release Candidate Lifecycle
 
-Seasonal Virtual Thermostat follows **Semantic Versioning (SemVer)** for Git tags and strict 3-part `X.Y.Z` SemVer for Homey & npm manifests.
+VenusPilot Master Thermostat follows **Semantic Versioning (SemVer)** for Git tags and strict 3-part `X.Y.Z` SemVer for Homey & npm manifests.
 
 > **Homey CLI constraint:** `homey app validate` (`homey-lib`) explicitly forbids pre-release suffixes (such as `-rc.1`) in `app.json`. Therefore, Release Candidates keep the target `X.Y.Z` in the manifest files while the **Git tag** carries the `-rc.x` suffix.
 
@@ -117,7 +117,7 @@ When `develop` is green in CI and ready to release to `main`:
    git checkout main
    git pull --ff-only origin main
    git merge --no-ff develop -m "Release v1.0.1"
-   git tag -a v1.0.1 -m "Seasonal Virtual Thermostat v1.0.1 — summary of changes"
+   git tag -a v1.0.1 -m "VenusPilot Master Thermostat v1.0.1 — summary of changes"
    git push origin main
    git push origin v1.0.1
    ```

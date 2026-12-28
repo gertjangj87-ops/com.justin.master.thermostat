@@ -41,14 +41,14 @@
     "validationNameRequired": "Vul een naam in voor deze virtuele thermostaat."
   },
   "settings": {
-    "title": "Seizoens Virtuele Thermostaat",
+    "title": "VenusPilot Master Thermostat",
     "seasonTitle": "Globale Seizoensmodus",
     "seasonSubtitle": "Schakel alle virtuele thermostaten één keer per seizoen. In Koelmodus worden alleen koelapparaten aangestuurd (aan/uit + temperatuur). In Verwarmingsmodus worden alleen verwarmingsapparaten aangestuurd (temperatuur). Overschakelen van Koelen naar Verwarmen schakelt automatisch alle gekoppelde koelapparaten uit.",
     "heatButton": "Verwarmen (Winter)",
     "coolButton": "Koelen (Zomer)",
     "thermostatsTitle": "Virtuele Thermostaten",
     "thermostatsSubtitle": "Overzicht van alle virtuele thermostaten en hun gekoppelde apparaten. Klik op Apparaten bewerken om koppelingen aan te passen zonder Flows te breken.",
-    "noThermostats": "Nog geen virtuele thermostaten toegevoegd. Voeg er een toe via Apparaten → + → Seizoens Virtuele Thermostaat.",
+    "noThermostats": "Nog geen virtuele thermostaten toegevoegd. Voeg er een toe via Apparaten → + → VenusPilot Master Thermostat.",
     "editDevices": "Apparaten bewerken",
     "cancelButton": "Annuleren",
     "saveChanges": "Wijzigingen opslaan",

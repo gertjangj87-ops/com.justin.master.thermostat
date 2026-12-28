@@ -78,9 +78,9 @@ describe('helper utilities', () => {
     expect(isClimateRelevantDevice('thermostat', ['thermostat_mode'])).toBe(false);
     expect(isClimateRelevantDevice('other', ['alarm_battery'], 'Airco Sensor')).toBe(false);
 
-    expect(isOwnAppDevice('homey:app:com.justin.master.thermostat:virtual-thermostat')).toBe(true);
-    expect(isOwnAppDevice('homey:app:com.justin.master.thermostat')).toBe(true);
-    expect(isOwnAppDevice('homey:app:com.justin.master.thermostat.extra:virtual-thermostat')).toBe(false);
+    expect(isOwnAppDevice('homey:app:com.venuspilot.master.thermostat:virtual-thermostat')).toBe(true);
+    expect(isOwnAppDevice('homey:app:com.venuspilot.master.thermostat')).toBe(true);
+    expect(isOwnAppDevice('homey:app:com.venuspilot.master.thermostat.extra:virtual-thermostat')).toBe(false);
     expect(isOwnAppDevice('homey:app:com.tado:thermostat')).toBe(false);
   });
 

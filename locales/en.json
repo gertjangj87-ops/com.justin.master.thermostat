@@ -41,14 +41,14 @@
     "validationNameRequired": "Please enter a name for this virtual thermostat."
   },
   "settings": {
-    "title": "Seasonal Virtual Thermostat",
+    "title": "VenusPilot Master Thermostat",
     "seasonTitle": "Global Season Mode",
     "seasonSubtitle": "Switch all virtual thermostats once per season. In Cooling mode, only cooling devices are controlled (on/off + temperature). In Heating mode, only heating devices are controlled (temperature). Switching from Cooling to Heating automatically turns off all opted-in cooling devices.",
     "heatButton": "Heating (Winter)",
     "coolButton": "Cooling (Summer)",
     "thermostatsTitle": "Virtual Thermostats",
     "thermostatsSubtitle": "Overview of all virtual thermostats and their opted-in devices. Click Edit Devices to adjust bindings without breaking Flows.",
-    "noThermostats": "No virtual thermostats added yet. Add one via Devices → + → Seasonal Virtual Thermostat.",
+    "noThermostats": "No virtual thermostats added yet. Add one via Devices → + → VenusPilot Master Thermostat.",
     "editDevices": "Edit Devices",
     "cancelButton": "Cancel",
     "saveChanges": "Save Changes",

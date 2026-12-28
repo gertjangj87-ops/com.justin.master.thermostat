@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Seasonal Virtual Thermostat Settings</title>
+  <title>VenusPilot Master Thermostat Settings</title>
   <script type="text/javascript" src="/homey.js" data-origin="settings"></script>
   <style>
     :root {
@@ -309,7 +309,7 @@
       }
 
       function applyStaticTranslations() {
-        document.title = t('settings.title', 'Seasonal Virtual Thermostat');
+        document.title = t('settings.title', 'VenusPilot Master Thermostat');
         document.getElementById('seasonTitle').textContent = t('settings.seasonTitle', 'Global Season Mode');
         document.getElementById('seasonSubtitle').textContent = t(
           'settings.seasonSubtitle',
@@ -488,7 +488,7 @@
 
       function renderThermostats() {
         if (!state.thermostats || state.thermostats.length === 0) {
-          container.innerHTML = '<div class="empty-state">' + escapeHtml(t('settings.noThermostats', 'No virtual thermostats added yet. Add one via Devices → + → Seasonal Virtual Thermostat.')) + '</div>';
+          container.innerHTML = '<div class="empty-state">' + escapeHtml(t('settings.noThermostats', 'No virtual thermostats added yet. Add one via Devices → + → VenusPilot Master Thermostat.')) + '</div>';
           return;
         }
 

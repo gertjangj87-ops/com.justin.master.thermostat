@@ -364,7 +364,7 @@ describe('SeasonalVirtualThermostatApp & HomeyApiService & API', () => {
       devices: {
         getDevices: vi.fn(async () => ({
           ext1: { id: 'ext1', name: 'AC', zone: 'z1', class: 'airconditioning', driverId: 'homey:app:com.vendor:ac', capabilities: ['onoff'] },
-          own1: { id: 'own1', name: 'VT', zone: 'z1', class: 'thermostat', driverId: 'homey:app:com.justin.master.thermostat:virtual-thermostat', data: { id: 'vt-1' }, capabilities: ['target_temperature'] },
+          own1: { id: 'own1', name: 'VT', zone: 'z1', class: 'thermostat', driverId: 'homey:app:com.venuspilot.master.thermostat:virtual-thermostat', data: { id: 'vt-1' }, capabilities: ['target_temperature'] },
         })),
         getDevice: vi.fn(async () => ({ id: 'ext1', name: 'AC', zone: 'z1', class: 'airconditioning', driverId: 'homey:app:com.vendor:ac', capabilities: ['onoff'] })),
         setCapabilityValue: vi.fn(async () => undefined),
@@ -391,7 +391,7 @@ describe('SeasonalVirtualThermostatApp & HomeyApiService & API', () => {
 
     const app = new SeasonalVirtualThermostatApp();
     app.homey = {
-      manifest: { id: 'com.justin.master.thermostat' },
+      manifest: { id: 'com.venuspilot.master.thermostat' },
       settings: {
         get: (k: string) => settingsStore.get(k),
         set: (k: string, v: any) => settingsStore.set(k, v),
@@ -442,7 +442,7 @@ describe('SeasonalVirtualThermostatApp & HomeyApiService & API', () => {
   it('HomeyApiService.listSelectableDevicesAndOwnZones fetches devices once and collects own IDs', async () => {
     const getDevices = vi.fn(async () => ({
       d1: { id: 'd1', name: 'Heater', zone: 'z1', class: 'heater', driverId: 'homey:app:com.vendor:h', capabilities: ['target_temperature'] },
-      d2: { id: 'd2', name: 'My VT', zone: 'z1', class: 'thermostat', driverId: 'homey:app:com.justin.master.thermostat:virtual-thermostat', data: { id: 'vt-data-1' }, capabilities: ['target_temperature'] },
+      d2: { id: 'd2', name: 'My VT', zone: 'z1', class: 'thermostat', driverId: 'homey:app:com.venuspilot.master.thermostat:virtual-thermostat', data: { id: 'vt-data-1' }, capabilities: ['target_temperature'] },
     }));
     const getZones = vi.fn(async () => ({ z1: { id: 'z1', name: 'Office' } }));
     createAppAPIMock.mockResolvedValue({
@@ -451,7 +451,7 @@ describe('SeasonalVirtualThermostatApp & HomeyApiService & API', () => {
       destroy: vi.fn(),
     });
 
-    const service = new HomeyApiService({} as any, { log: vi.fn(), error: vi.fn() }, 'com.justin.master.thermostat');
+    const service = new HomeyApiService({} as any, { log: vi.fn(), error: vi.fn() }, 'com.venuspilot.master.thermostat');
     const res = await service.listSelectableDevicesAndOwnZones();
 
     expect(getDevices).toHaveBeenCalledTimes(1);

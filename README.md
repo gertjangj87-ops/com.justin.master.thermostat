@@ -1,4 +1,4 @@
-# Seasonal Virtual Thermostat (Homey Pro App)
+# VenusPilot Master Thermostat (Homey Pro App)
 
 A Homey Apps SDK v3 TypeScript app that lets you create one or more **Virtual Thermostats** per Homey zone, explicitly opt-in any heating devices, cooling devices, and temperature sensors in Homey, and flip the whole house once per season between **Heating (Winter)** and **Cooling (Summer)**.
 

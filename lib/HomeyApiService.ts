@@ -50,7 +50,7 @@ export class HomeyApiService implements DeviceGateway {
   private initPromise: Promise<void> | null = null;
   private zonesCache: { map: Map<string, string>; expiresAt: number } | null = null;
 
-  constructor(homey: Homey.Homey, logger: Logger, appId = 'com.justin.master.thermostat') {
+  constructor(homey: Homey.Homey, logger: Logger, appId = 'com.venuspilot.master.thermostat') {
     this.homey = homey;
     this.logger = logger;
     this.appId = appId;

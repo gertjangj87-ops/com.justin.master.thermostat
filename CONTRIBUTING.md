@@ -1,4 +1,4 @@
-# Contributing to Seasonal Virtual Thermostat
+# Contributing to VenusPilot Master Thermostat
 
 Thank you for your interest in contributing! This repository uses a lightweight `main` + `develop` Git workflow documented in full in [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md).
 

@@ -1,5 +1,5 @@
 {
-  "name": "com.justin.master.thermostat",
+  "name": "com.venuspilot.master.thermostat",
   "version": "1.0.0",
   "description": "Seasonal virtual thermostat for Homey Pro with opt-in heating and cooling device control.",
   "main": "app.js",

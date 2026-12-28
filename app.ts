@@ -26,9 +26,9 @@ class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermost
   private seasonTransitionQueue: Promise<unknown> = Promise.resolve();
 
   public async onInit(): Promise<void> {
-    this.log('Seasonal Virtual Thermostat app initializing...');
+    this.log('VenusPilot Master Thermostat app initializing...');
 
-    const appId = this.homey.manifest?.id || 'com.justin.master.thermostat';
+    const appId = this.homey.manifest?.id || 'com.venuspilot.master.thermostat';
     this.homeyApiService = new HomeyApiService(this.homey, {
       log: (...args) => this.log(...args),
       error: (...args) => this.error(...args),
@@ -53,11 +53,11 @@ class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermost
       this.error('Deferred HomeyAPI initialization failed during startup:', err);
     });
 
-    this.log(`Seasonal Virtual Thermostat initialized (season_mode=${this.getSeasonMode()}).`);
+    this.log(`VenusPilot Master Thermostat initialized (season_mode=${this.getSeasonMode()}).`);
   }
 
   public async onUninit(): Promise<void> {
-    this.log('Seasonal Virtual Thermostat app shutting down...');
+    this.log('VenusPilot Master Thermostat app shutting down...');
     this.homeyApiService?.destroy();
   }
 
