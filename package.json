@@ -6,8 +6,11 @@
   "scripts": {
     "build": "tsc --noEmitOnError",
     "typecheck": "tsc --noEmit",
+    "typecheck:tests": "tsc --noEmit --target ES2022 --module CommonJS --moduleResolution Node --esModuleInterop --skipLibCheck --strict tests/ThermostatController.test.ts tests/AppAndDevice.test.ts",
     "test": "vitest run",
     "test:watch": "vitest",
+    "check:repo": "node scripts/check-repo.mjs",
+    "verify": "npm run typecheck && npm run typecheck:tests && npm run build && npm test && npm run check:repo",
     "validate": "homey app validate",
     "compose": "homey app build"
   },

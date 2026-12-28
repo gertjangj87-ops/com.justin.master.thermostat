@@ -25,21 +25,21 @@ A Homey Apps SDK v3 TypeScript app that lets you create one or more **Virtual Th
 
 ```bash
 # 1. Install dependencies
-npm install
+npm ci
 
-# 2. Type-check TypeScript
-npm run typecheck
+# 2. Run full local verification (typecheck, build, unit tests, manifest/HTML checks)
+npm run verify
 
-# 3. Run unit tests
-npm test
-
-# 4. Build Homey Compose manifest & validate
+# 3. Build Homey Compose manifest & validate
 homey app build
 homey app validate
 
-# 5. Run on your Homey Pro
+# 4. Run or install on your Homey Pro
 homey app run
+homey app install
 ```
+
+See [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md) for the branching model (`main` / `develop`), release & tagging process, and rollback guide, and [CONTRIBUTING.md](CONTRIBUTING.md) for Pull Request guidelines.
 
 ## Project Structure
 
