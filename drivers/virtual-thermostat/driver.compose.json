@@ -8,7 +8,9 @@
     "target_temperature",
     "measure_temperature",
     "onoff",
-    "season_mode_indicator"
+    "season_mode_indicator",
+    "heatpilot_mode",
+    "heatpilot_reason"
   ],
   "capabilitiesOptions": {
     "target_temperature": {
@@ -139,6 +141,90 @@
           "min": 0,
           "max": 3000,
           "step": 50
+        }
+      ]
+    },
+    {
+      "type": "group",
+      "label": {
+        "en": "HeatPilot (DUAL Auxiliary Heating)",
+        "nl": "HeatPilot (DUAL-bijverwarming)"
+      },
+      "children": [
+        {
+          "id": "heatpilot_role",
+          "type": "dropdown",
+          "label": {
+            "en": "HeatPilot Role",
+            "nl": "HeatPilot-rol"
+          },
+          "hint": {
+            "en": "At most one virtual thermostat can be the Reference room (living room). Satellite rooms act as temperature guards.",
+            "nl": "Maximaal één virtuele thermostaat mag de Referentieruimte (woonkamer) zijn. Satellietkamers dienen als temperatuur-guard."
+          },
+          "value": "none",
+          "values": [
+            {
+              "id": "none",
+              "label": {
+                "en": "None (ignored by HeatPilot)",
+                "nl": "Geen (genegeerd door HeatPilot)"
+              }
+            },
+            {
+              "id": "reference",
+              "label": {
+                "en": "Reference room (living room)",
+                "nl": "Referentieruimte (woonkamer)"
+              }
+            },
+            {
+              "id": "satellite",
+              "label": {
+                "en": "Satellite room (guard)",
+                "nl": "Satellietkamer (guard)"
+              }
+            }
+          ]
+        },
+        {
+          "id": "heatpilot_satellite_active",
+          "type": "checkbox",
+          "label": {
+            "en": "Satellite Room Active",
+            "nl": "Satellietkamer actief"
+          },
+          "hint": {
+            "en": "Only applies when role is Satellite. Determines whether this room counts in the HeatPilot guard.",
+            "nl": "Alleen van toepassing bij rol Satelliet. Bepaalt of deze kamer meetelt in de HeatPilot-guard."
+          },
+          "value": true
+        },
+        {
+          "id": "heatpilot_fan_capability",
+          "type": "text",
+          "label": {
+            "en": "Optional Fan Capability (Reference)",
+            "nl": "Optionele ventilator-capability (Referentie)"
+          },
+          "hint": {
+            "en": "Optional capability ID for quiet fan speed on the DUAL AC (e.g. fan_mode). Leave empty to skip.",
+            "nl": "Optionele capability-naam voor stille ventilatorstand op de DUAL-airco (bijv. fan_mode). Laat leeg om over te slaan."
+          },
+          "value": ""
+        },
+        {
+          "id": "heatpilot_fan_quiet_value",
+          "type": "text",
+          "label": {
+            "en": "Optional Quiet Fan Value (Reference)",
+            "nl": "Optionele stille ventilatorwaarde (Referentie)"
+          },
+          "hint": {
+            "en": "Value to set on the fan capability during DUAL heating (e.g. quiet). Leave empty to skip.",
+            "nl": "Waarde voor de ventilator-capability tijdens DUAL-bijverwarming (bijv. quiet). Laat leeg om over te slaan."
+          },
+          "value": ""
         }
       ]
     }

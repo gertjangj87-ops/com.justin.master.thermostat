@@ -1,0 +1,49 @@
+{
+  "id": "heatpilot_set_satellite_active",
+  "title": {
+    "en": "Set HeatPilot satellite room [[device]] to [[active]]",
+    "nl": "Zet HeatPilot satellietkamer [[device]] op [[active]]"
+  },
+  "titleFormatted": {
+    "en": "Set HeatPilot satellite room [[device]] to [[active]]",
+    "nl": "Zet HeatPilot satellietkamer [[device]] op [[active]]"
+  },
+  "args": [
+    {
+      "name": "device",
+      "type": "autocomplete",
+      "title": {
+        "en": "Satellite room",
+        "nl": "Satellietkamer"
+      },
+      "placeholder": {
+        "en": "Choose a satellite thermostat...",
+        "nl": "Kies een satelliet-thermostaat..."
+      }
+    },
+    {
+      "name": "active",
+      "type": "dropdown",
+      "title": {
+        "en": "State",
+        "nl": "Status"
+      },
+      "values": [
+        {
+          "id": "true",
+          "label": {
+            "en": "Active",
+            "nl": "Actief"
+          }
+        },
+        {
+          "id": "false",
+          "label": {
+            "en": "Inactive",
+            "nl": "Inactief"
+          }
+        }
+      ]
+    }
+  ]
+}

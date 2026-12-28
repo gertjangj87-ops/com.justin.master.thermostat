@@ -41,6 +41,18 @@
     "updateThermostatBindings": {
       "method": "PUT",
       "path": "/thermostats/:deviceId/bindings"
+    },
+    "updateHeatPilotSettings": {
+      "method": "PUT",
+      "path": "/heatpilot/settings"
+    },
+    "testHeatPilotConnection": {
+      "method": "POST",
+      "path": "/heatpilot/test"
+    },
+    "updateThermostatHeatPilotConfig": {
+      "method": "PUT",
+      "path": "/thermostats/:deviceId/heatpilot"
     }
   }
 }

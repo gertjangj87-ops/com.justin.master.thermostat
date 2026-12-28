@@ -1,5 +1,89 @@
 export type SeasonMode = 'heat' | 'cool';
 
+export type HeatPilotRole = 'none' | 'reference' | 'satellite';
+
+export type HeatPilotHomeState = 'wakker' | 'slapen' | 'afwezig' | 'vakantie';
+
+export type HeatPilotMode =
+  | 'DISABLED'
+  | 'OFF'
+  | 'DUAL'
+  | 'SHADOW_OFF'
+  | 'SHADOW_DUAL'
+  | 'ERROR';
+
+export interface HeatPilotSettings {
+  enabled: boolean;
+  url: string;
+  apiKey: string;
+  pollIntervalMin: number;
+  homeState: HeatPilotHomeState;
+}
+
+export interface HeatPilotThermostatConfig {
+  role: HeatPilotRole;
+  dualAcDeviceIds: string[];
+  fanCapability: string;
+  fanQuietValue: string;
+  satelliteActive: boolean;
+}
+
+export interface HeatPilotHealthResponse {
+  status: string;
+  dry_run: boolean;
+  venuspilot?: { stale?: boolean; last_fetch_utc?: string | null };
+  weather?: { stale?: boolean; last_fetch_utc?: string | null };
+  last_evaluation_utc?: string | null;
+}
+
+export interface HeatPilotEvaluateRequest {
+  home_state: HeatPilotHomeState;
+  reference_room: {
+    name: string;
+    temp_c: number;
+    target_c: number;
+  };
+  satellite_rooms: Array<{
+    name: string;
+    temp_c: number | null;
+    target_c: number | null;
+    active: boolean;
+  }>;
+}
+
+export interface HeatPilotEvaluateResponse {
+  timestamp_utc: string;
+  dry_run: boolean;
+  mode: 'DUAL' | 'OFF';
+  raw_mode?: string;
+  dwell_held?: boolean;
+  reason_code?: string;
+  reason: string;
+  ac_enabled: boolean;
+  ac_target_c: number | null;
+  ac_target_offset_c?: number;
+  ac_fan_mode?: string | null;
+  blocking_room: string | null;
+  economics?: Record<string, unknown>;
+  stale?: {
+    venuspilot?: boolean;
+    weather?: boolean;
+  };
+}
+
+export interface HeatPilotStatusSnapshot {
+  mode: HeatPilotMode;
+  reason: string;
+  reasonCode: string | null;
+  dryRun: boolean | null;
+  blockingRoom: string | null;
+  homeState: HeatPilotHomeState;
+  lastSuccessAt: string | null;
+  lastError: string | null;
+  dualActiveByHeatPilot: boolean;
+  consecutiveFailures: number;
+}
+
 export interface ThermostatBindings {
   heatingDeviceIds: string[];
   coolingDeviceIds: string[];
@@ -30,6 +114,7 @@ export interface ClimateDeviceInfo {
   capabilities: string[];
   capabilitiesObj: Record<string, CapabilityDescriptor | undefined>;
   isClimateRelevant: boolean;
+  supportsHeatMode?: boolean;
 }
 
 export interface ThermostatOverviewItem {
@@ -40,6 +125,9 @@ export interface ThermostatOverviewItem {
   measureTemperature: number | null;
   onoff: boolean;
   bindings: ThermostatBindings;
+  heatpilot: HeatPilotThermostatConfig;
+  heatpilotMode: HeatPilotMode;
+  heatpilotReason: string;
 }
 
 export interface AppOverviewPayload {
@@ -47,6 +135,10 @@ export interface AppOverviewPayload {
   thermostats: ThermostatOverviewItem[];
   devices: ClimateDeviceInfo[];
   duplicateAssignments: Record<string, string[]>;
+  heatpilot: {
+    settings: HeatPilotSettings;
+    status: HeatPilotStatusSnapshot;
+  };
 }
 
 export interface DeviceCommandResult {

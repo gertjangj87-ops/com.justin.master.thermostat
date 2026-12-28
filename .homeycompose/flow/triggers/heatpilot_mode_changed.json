@@ -1,0 +1,54 @@
+{
+  "id": "heatpilot_mode_changed",
+  "title": {
+    "en": "HeatPilot mode changed",
+    "nl": "HeatPilot-modus is veranderd"
+  },
+  "tokens": [
+    {
+      "name": "mode",
+      "type": "string",
+      "title": {
+        "en": "Mode",
+        "nl": "Modus"
+      },
+      "example": {
+        "en": "DUAL",
+        "nl": "DUAL"
+      }
+    },
+    {
+      "name": "reason",
+      "type": "string",
+      "title": {
+        "en": "Reason",
+        "nl": "Reden"
+      },
+      "example": {
+        "en": "Airco 60% cheaper than district heating",
+        "nl": "Airco 60% goedkoper dan Eneco; alle actieve kamers op temperatuur"
+      }
+    },
+    {
+      "name": "dry_run",
+      "type": "boolean",
+      "title": {
+        "en": "Shadow Mode (dry_run)",
+        "nl": "Shadow Mode (dry_run)"
+      },
+      "example": true
+    },
+    {
+      "name": "blocking_room",
+      "type": "string",
+      "title": {
+        "en": "Blocking room",
+        "nl": "Blokkerende kamer"
+      },
+      "example": {
+        "en": "Office 1",
+        "nl": "Kantoor 1"
+      }
+    }
+  ]
+}

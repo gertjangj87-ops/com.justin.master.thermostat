@@ -1,0 +1,507 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { VirtualThermostatDeviceContract } from '../lib/AppContract';
+import {
+  HeatPilotApiError,
+  HeatPilotClient,
+  HeatPilotHttpClient,
+  normalizeHeatPilotUrl,
+  supportsHeatThermostatMode,
+} from '../lib/HeatPilotClient';
+import {
+  HeatPilotCoordinator,
+  HeatPilotModeChangedTokens,
+  SETTING_HEATPILOT_ACTIVE_DUAL_IDS,
+  SETTING_HEATPILOT_DUAL_ACTIVE,
+  SETTING_HEATPILOT_ENABLED,
+} from '../lib/HeatPilotCoordinator';
+import {
+  ClimateDeviceInfo,
+  DeviceGateway,
+  HeatPilotEvaluateResponse,
+  HeatPilotMode,
+  HeatPilotThermostatConfig,
+  SeasonMode,
+  ThermostatBindings,
+} from '../lib/types';
+
+function makeDevice(overrides: Partial<ClimateDeviceInfo> & { id: string }): ClimateDeviceInfo {
+  return {
+    name: overrides.id,
+    zoneId: 'z1',
+    zoneName: 'Woonkamer',
+    class: 'airconditioning',
+    driverId: 'homey:app:com.daikin:ac',
+    available: true,
+    capabilities: ['onoff', 'target_temperature', 'thermostat_mode', 'fan_mode'],
+    capabilitiesObj: {
+      onoff: { value: false },
+      target_temperature: { min: 18, max: 30, step: 1, value: 21 },
+      thermostat_mode: { value: 'cool', values: [{ id: 'cool' }, { id: 'heat' }, { id: 'off' }] },
+    },
+    isClimateRelevant: true,
+    supportsHeatMode: true,
+    ...overrides,
+  };
+}
+
+function makeFakeThermostat(opts: {
+  id: string;
+  name: string;
+  temp: number | null;
+  target: number | null;
+  bindings?: Partial<ThermostatBindings>;
+  hp?: Partial<HeatPilotThermostatConfig>;
+}) {
+  let mode: HeatPilotMode = 'DISABLED';
+  let reason = '';
+  const bindings: ThermostatBindings = {
+    heatingDeviceIds: opts.bindings?.heatingDeviceIds ?? [],
+    coolingDeviceIds: opts.bindings?.coolingDeviceIds ?? [],
+    sensorDeviceIds: opts.bindings?.sensorDeviceIds ?? [],
+  };
+  let hpConfig: HeatPilotThermostatConfig = {
+    role: opts.hp?.role ?? 'none',
+    dualAcDeviceIds: opts.hp?.dualAcDeviceIds ?? [],
+    fanCapability: opts.hp?.fanCapability ?? '',
+    fanQuietValue: opts.hp?.fanQuietValue ?? '',
+    satelliteActive: opts.hp?.satelliteActive ?? true,
+  };
+
+  const device: VirtualThermostatDeviceContract & {
+    setTemp: (v: number | null) => void;
+    setTarget: (v: number | null) => void;
+    getMode: () => HeatPilotMode;
+    getReason: () => string;
+  } = {
+    getThermostatId: () => opts.id,
+    getId: () => `homey-${opts.id}`,
+    getName: () => opts.name,
+    getBindings: () => ({
+      heatingDeviceIds: [...bindings.heatingDeviceIds],
+      coolingDeviceIds: [...bindings.coolingDeviceIds],
+      sensorDeviceIds: [...bindings.sensorDeviceIds],
+    }),
+    updateBindings: vi.fn(async () => bindings),
+    syncSeasonMode: vi.fn(async () => undefined),
+    getCapabilityValue: (cap: string) => {
+      if (cap === 'measure_temperature') return opts.temp;
+      if (cap === 'target_temperature') return opts.target;
+      if (cap === 'heatpilot_mode') return mode;
+      if (cap === 'heatpilot_reason') return reason;
+      return null;
+    },
+    getHeatPilotConfig: () => ({ ...hpConfig, dualAcDeviceIds: [...hpConfig.dualAcDeviceIds] }),
+    updateHeatPilotConfig: vi.fn(async (partial) => {
+      hpConfig = { ...hpConfig, ...partial };
+      return hpConfig;
+    }),
+    setHeatPilotStatus: vi.fn(async (m: HeatPilotMode, r: string) => {
+      mode = m;
+      reason = r;
+    }),
+    setTemp: (v) => { opts.temp = v; },
+    setTarget: (v) => { opts.target = v; },
+    getMode: () => mode,
+    getReason: () => reason,
+  };
+
+  return device;
+}
+
+function makeDualResponse(overrides: Partial<HeatPilotEvaluateResponse> = {}): HeatPilotEvaluateResponse {
+  return {
+    timestamp_utc: '2027-01-02T14:00:00Z',
+    dry_run: false,
+    mode: 'DUAL',
+    reason_code: 'dual_economical',
+    reason: 'Airco 60% goedkoper dan Eneco',
+    ac_enabled: true,
+    ac_target_c: 19.4,
+    blocking_room: null,
+    ...overrides,
+  };
+}
+
+function createHarness(opts: {
+  initialSettings?: Record<string, unknown>;
+  seasonMode?: SeasonMode;
+  devices?: ClimateDeviceInfo[];
+  thermostats?: VirtualThermostatDeviceContract[];
+  evaluateMock?: ReturnType<typeof vi.fn>;
+  checkHealthMock?: ReturnType<typeof vi.fn>;
+  nowMs?: number;
+} = {}) {
+  const store = new Map<string, unknown>(Object.entries(opts.initialSettings ?? {}));
+  let seasonMode: SeasonMode = opts.seasonMode ?? 'heat';
+  let currentNow = opts.nowMs ?? 1_700_000_000_000;
+  const devicesById = new Map((opts.devices ?? []).map((d) => [d.id, d]));
+  const calls: Array<{ deviceId: string; capabilityId: string; value: unknown }> = [];
+  const modeTriggers: HeatPilotModeChangedTokens[] = [];
+
+  const gateway: DeviceGateway = {
+    getDevice: vi.fn(async (id: string) => devicesById.get(id) ?? null),
+    setCapabilityValue: vi.fn(async (deviceId: string, capabilityId: string, value: unknown) => {
+      calls.push({ deviceId, capabilityId, value });
+      const dev = devicesById.get(deviceId);
+      if (dev) {
+        dev.capabilitiesObj[capabilityId] = {
+          ...(dev.capabilitiesObj[capabilityId] ?? {}),
+          value,
+        };
+      }
+    }),
+  };
+
+  const evaluateMock = opts.evaluateMock ?? vi.fn(async () => makeDualResponse());
+  const checkHealthMock = opts.checkHealthMock ?? vi.fn(async () => ({ status: 'ok', dry_run: true }));
+
+  const client: HeatPilotHttpClient = {
+    evaluate: evaluateMock,
+    checkHealth: checkHealthMock,
+  };
+
+  const coordinator = new HeatPilotCoordinator({
+    settings: {
+      get: (k) => store.get(k),
+      set: (k, v) => { store.set(k, v); },
+    },
+    gateway,
+    client,
+    logger: { log: vi.fn(), error: vi.fn() },
+    timers: {
+      setTimeout: (fn, ms) => setTimeout(fn, ms),
+      clearTimeout: (id) => clearTimeout(id),
+      setInterval: (fn, ms) => setInterval(fn, ms),
+      clearInterval: (id) => clearInterval(id),
+      now: () => currentNow,
+    },
+    getSeasonMode: () => seasonMode,
+    getThermostats: () => opts.thermostats ?? [],
+    onModeChanged: async (tokens) => { modeTriggers.push(tokens); },
+    translate: (_k, fallback) => fallback,
+    debounceMs: 0,
+    startupDelayMs: 0,
+  });
+
+  return {
+    coordinator,
+    store,
+    calls,
+    gateway,
+    evaluateMock,
+    checkHealthMock,
+    modeTriggers,
+    setSeason: (m: SeasonMode) => { seasonMode = m; },
+    advanceNow: (ms: number) => { currentNow += ms; },
+  };
+}
+
+describe('HeatPilotClient & helpers', () => {
+  it('normalizes URLs and validates schemes', () => {
+    expect(normalizeHeatPilotUrl('http://192.168.1.62:8090///')).toBe('http://192.168.1.62:8090');
+    expect(() => normalizeHeatPilotUrl('')).toThrow(HeatPilotApiError);
+    expect(() => normalizeHeatPilotUrl('ftp://192.168.1.62')).toThrow(HeatPilotApiError);
+  });
+
+  it('checks supportsHeatThermostatMode accurately', () => {
+    expect(supportsHeatThermostatMode(['onoff'])).toBe(false);
+    expect(
+      supportsHeatThermostatMode(['thermostat_mode'], { values: [{ id: 'cool' }, { id: 'off' }] }),
+    ).toBe(false);
+    expect(
+      supportsHeatThermostatMode(['thermostat_mode'], { values: [{ id: 'cool' }, { id: 'heat' }] }),
+    ).toBe(true);
+    expect(supportsHeatThermostatMode(['thermostat_mode'], {})).toBe(true);
+  });
+
+  it('sends X-API-Key on evaluate and handles non-200 HTTP errors', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if ((init?.method || 'GET') === 'GET') {
+        return new Response(JSON.stringify({ status: 'ok', dry_run: true }), { status: 200 });
+      }
+      const headers = init?.headers as Record<string, string>;
+      if (headers['X-API-Key'] !== 'secret') {
+        return new Response('Unauthorized', { status: 401 });
+      }
+      return new Response(JSON.stringify(makeDualResponse({ dry_run: true })), { status: 200 });
+    });
+
+    const client = new HeatPilotClient(fetchMock as unknown as typeof fetch, 5000);
+    const health = await client.checkHealth('http://192.168.1.62:8090/');
+    expect(health.status).toBe('ok');
+    expect(health.dry_run).toBe(true);
+
+    const payload = {
+      home_state: 'wakker' as const,
+      reference_room: { name: 'Woonkamer', temp_c: 19.6, target_c: 20.5 },
+      satellite_rooms: [],
+    };
+    await expect(client.evaluate('http://192.168.1.62:8090', 'wrong', payload)).rejects.toMatchObject({
+      statusCode: 401,
+    });
+
+    const ok = await client.evaluate('http://192.168.1.62:8090', 'secret', payload);
+    expect(ok.mode).toBe('DUAL');
+    expect(ok.dry_run).toBe(true);
+  });
+});
+
+describe('HeatPilotCoordinator', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('makes zero network calls when heatpilot_enabled is false', async () => {
+    const ref = makeFakeThermostat({
+      id: 'vt-living',
+      name: 'Woonkamer',
+      temp: 19.5,
+      target: 20.5,
+      bindings: { heatingDeviceIds: ['eneco-1'], coolingDeviceIds: ['ac-living'] },
+      hp: { role: 'reference', dualAcDeviceIds: ['ac-living'] },
+    });
+    const { coordinator, evaluateMock, calls } = createHarness({
+      initialSettings: { [SETTING_HEATPILOT_ENABLED]: false },
+      thermostats: [ref],
+    });
+
+    coordinator.start();
+    await coordinator.evaluateNow();
+    expect(evaluateMock).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+    expect(ref.getMode()).toBe('DISABLED');
+    coordinator.destroy();
+  });
+
+  it('respects Shadow Mode (dry_run=true): updates SHADOW_DUAL/SHADOW_OFF without touching physical AC', async () => {
+    const ac = makeDevice({ id: 'ac-living' });
+    const ref = makeFakeThermostat({
+      id: 'vt-living',
+      name: 'Woonkamer',
+      temp: 19.5,
+      target: 20.5,
+      bindings: { heatingDeviceIds: ['eneco-1'], coolingDeviceIds: ['ac-living'] },
+      hp: { role: 'reference', dualAcDeviceIds: ['ac-living'] },
+    });
+    const evaluateMock = vi.fn(async () => makeDualResponse({ dry_run: true, mode: 'DUAL' }));
+    const { coordinator, calls, modeTriggers } = createHarness({
+      initialSettings: { [SETTING_HEATPILOT_ENABLED]: true },
+      devices: [ac],
+      thermostats: [ref],
+      evaluateMock,
+    });
+
+    await coordinator.evaluateNow();
+    expect(calls).toEqual([]);
+    expect(ref.getMode()).toBe('SHADOW_DUAL');
+    expect(modeTriggers).toHaveLength(1);
+    expect(modeTriggers[0]).toMatchObject({ mode: 'SHADOW_DUAL', dry_run: true });
+    coordinator.destroy();
+  });
+
+  it('applies DUAL heating (heat, clamped target, optional quiet fan, onoff=true), skips cool-only ACs, and never touches Eneco', async () => {
+    const acLiving = makeDevice({ id: 'ac-living' });
+    const coolOnlyAc = makeDevice({
+      id: 'ac-cool-only',
+      capabilities: ['onoff', 'target_temperature', 'thermostat_mode'],
+      capabilitiesObj: {
+        thermostat_mode: { value: 'cool', values: [{ id: 'cool' }, { id: 'off' }] },
+      },
+    });
+    const ref = makeFakeThermostat({
+      id: 'vt-living',
+      name: 'Woonkamer',
+      temp: 19.6,
+      target: 20.5,
+      bindings: { heatingDeviceIds: ['eneco-1'], coolingDeviceIds: ['ac-living', 'ac-cool-only'] },
+      hp: {
+        role: 'reference',
+        dualAcDeviceIds: ['ac-living', 'ac-cool-only'],
+        fanCapability: 'fan_mode',
+        fanQuietValue: 'quiet',
+      },
+    });
+    const sat = makeFakeThermostat({
+      id: 'vt-office',
+      name: 'Kantoor 1',
+      temp: 19.8,
+      target: 20.0,
+      hp: { role: 'satellite', satelliteActive: true },
+    });
+
+    const { coordinator, calls, evaluateMock, store } = createHarness({
+      initialSettings: { [SETTING_HEATPILOT_ENABLED]: true },
+      devices: [acLiving, coolOnlyAc],
+      thermostats: [ref, sat],
+      evaluateMock: vi.fn(async () => makeDualResponse({ dry_run: false, mode: 'DUAL', ac_target_c: 19.4 })),
+    });
+
+    await coordinator.evaluateNow();
+
+    // Verify request payload includes reference + satellite
+    expect(evaluateMock).toHaveBeenCalledWith(
+      'http://192.168.1.62:8090',
+      '',
+      {
+        home_state: 'wakker',
+        reference_room: { name: 'Woonkamer', temp_c: 19.6, target_c: 20.5 },
+        satellite_rooms: [{ name: 'Kantoor 1', temp_c: 19.8, target_c: 20.0, active: true }],
+      },
+    );
+
+    // 19.4 clamped to step 1 -> 19; fan_mode -> quiet; cool-only AC skipped; Eneco untouched
+    expect(calls).toEqual([
+      { deviceId: 'ac-living', capabilityId: 'thermostat_mode', value: 'heat' },
+      { deviceId: 'ac-living', capabilityId: 'target_temperature', value: 19 },
+      { deviceId: 'ac-living', capabilityId: 'fan_mode', value: 'quiet' },
+      { deviceId: 'ac-living', capabilityId: 'onoff', value: true },
+    ]);
+    expect(ref.getMode()).toBe('DUAL');
+    expect(sat.getMode()).toBe('DISABLED');
+    expect(store.get(SETTING_HEATPILOT_DUAL_ACTIVE)).toBe(true);
+
+    // Second identical DUAL poll must not resend redundant commands
+    calls.length = 0;
+    await coordinator.evaluateNow();
+    expect(calls).toEqual([]);
+    coordinator.destroy();
+  });
+
+  it('survives app restart during active DUAL and turns AC off on OFF, while leaving manual AC alone when dualActiveByHeatPilot=false', async () => {
+    const ac = makeDevice({ id: 'ac-living' });
+    const ref = makeFakeThermostat({
+      id: 'vt-living',
+      name: 'Woonkamer',
+      temp: 20.5,
+      target: 20.5,
+      bindings: { coolingDeviceIds: ['ac-living'] },
+      hp: { role: 'reference', dualAcDeviceIds: ['ac-living'] },
+    });
+
+    // Simulate freshly restarted coordinator with persisted dualActiveByHeatPilot=true
+    const { coordinator, calls, store } = createHarness({
+      initialSettings: {
+        [SETTING_HEATPILOT_ENABLED]: true,
+        [SETTING_HEATPILOT_DUAL_ACTIVE]: true,
+        [SETTING_HEATPILOT_ACTIVE_DUAL_IDS]: ['ac-living'],
+      },
+      devices: [ac],
+      thermostats: [ref],
+      evaluateMock: vi.fn(async () => makeDualResponse({ dry_run: false, mode: 'OFF', ac_enabled: false, reason: 'Slapen' })),
+    });
+
+    await coordinator.evaluateNow();
+    expect(calls).toEqual([{ deviceId: 'ac-living', capabilityId: 'onoff', value: false }]);
+    expect(store.get(SETTING_HEATPILOT_DUAL_ACTIVE)).toBe(false);
+    expect(ref.getMode()).toBe('OFF');
+
+    // Subsequent OFF must NOT touch a manually turned-on AC
+    calls.length = 0;
+    await coordinator.evaluateNow();
+    expect(calls).toEqual([]);
+    coordinator.destroy();
+  });
+
+  it('watchdog turns off active DUAL AC after 2 consecutive API errors and triggers ERROR Flow only once', async () => {
+    const ac = makeDevice({ id: 'ac-living' });
+    const ref = makeFakeThermostat({
+      id: 'vt-living',
+      name: 'Woonkamer',
+      temp: 19.5,
+      target: 20.5,
+      bindings: { coolingDeviceIds: ['ac-living'] },
+      hp: { role: 'reference', dualAcDeviceIds: ['ac-living'] },
+    });
+
+    const evaluateMock = vi.fn(async () => {
+      throw new HeatPilotApiError('Unauthorized', 401, false);
+    });
+
+    const { coordinator, calls, modeTriggers, store } = createHarness({
+      initialSettings: {
+        [SETTING_HEATPILOT_ENABLED]: true,
+        [SETTING_HEATPILOT_DUAL_ACTIVE]: true,
+        [SETTING_HEATPILOT_ACTIVE_DUAL_IDS]: ['ac-living'],
+      },
+      devices: [ac],
+      thermostats: [ref],
+      evaluateMock,
+    });
+
+    // 1st failure: below watchdog threshold (no immediate shutoff)
+    await coordinator.evaluateNow();
+    expect(calls).toEqual([]);
+    expect(modeTriggers).toHaveLength(0);
+
+    // 2nd failure: watchdog triggers shutoff + ERROR mode + single Flow trigger
+    await coordinator.evaluateNow();
+    expect(calls).toEqual([{ deviceId: 'ac-living', capabilityId: 'onoff', value: false }]);
+    expect(store.get(SETTING_HEATPILOT_DUAL_ACTIVE)).toBe(false);
+    expect(ref.getMode()).toBe('ERROR');
+    expect(ref.getReason()).toContain('HTTP 401');
+    expect(modeTriggers).toHaveLength(1);
+    expect(modeTriggers[0].mode).toBe('ERROR');
+
+    // 3rd failure: no duplicate Flow trigger spam
+    await coordinator.evaluateNow();
+    expect(modeTriggers).toHaveLength(1);
+    coordinator.destroy();
+  });
+
+  it('Winter -> Summer stops HeatPilot, sets DISABLED, and resets dualActive without forcing AC off', async () => {
+    const ac = makeDevice({ id: 'ac-living' });
+    const ref = makeFakeThermostat({
+      id: 'vt-living',
+      name: 'Woonkamer',
+      temp: 19.5,
+      target: 20.5,
+      bindings: { coolingDeviceIds: ['ac-living'] },
+      hp: { role: 'reference', dualAcDeviceIds: ['ac-living'] },
+    });
+
+    const { coordinator, calls, store, setSeason } = createHarness({
+      initialSettings: {
+        [SETTING_HEATPILOT_ENABLED]: true,
+        [SETTING_HEATPILOT_DUAL_ACTIVE]: true,
+        [SETTING_HEATPILOT_ACTIVE_DUAL_IDS]: ['ac-living'],
+      },
+      devices: [ac],
+      thermostats: [ref],
+    });
+
+    setSeason('cool');
+    await coordinator.onSeasonChanged('cool');
+    expect(calls).toEqual([]);
+    expect(store.get(SETTING_HEATPILOT_DUAL_ACTIVE)).toBe(false);
+    expect(ref.getMode()).toBe('DISABLED');
+    coordinator.destroy();
+  });
+
+  it('disabling HeatPilot immediately turns off active DUAL AC', async () => {
+    const ac = makeDevice({ id: 'ac-living' });
+    const ref = makeFakeThermostat({
+      id: 'vt-living',
+      name: 'Woonkamer',
+      temp: 19.5,
+      target: 20.5,
+      bindings: { coolingDeviceIds: ['ac-living'] },
+      hp: { role: 'reference', dualAcDeviceIds: ['ac-living'] },
+    });
+
+    const { coordinator, calls, store } = createHarness({
+      initialSettings: {
+        [SETTING_HEATPILOT_ENABLED]: true,
+        [SETTING_HEATPILOT_DUAL_ACTIVE]: true,
+        [SETTING_HEATPILOT_ACTIVE_DUAL_IDS]: ['ac-living'],
+      },
+      devices: [ac],
+      thermostats: [ref],
+    });
+
+    await coordinator.updateSettings({ enabled: false });
+    expect(calls).toEqual([{ deviceId: 'ac-living', capabilityId: 'onoff', value: false }]);
+    expect(store.get(SETTING_HEATPILOT_DUAL_ACTIVE)).toBe(false);
+    expect(ref.getMode()).toBe('DISABLED');
+    coordinator.destroy();
+  });
+});

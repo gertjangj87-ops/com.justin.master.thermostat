@@ -9,9 +9,16 @@ import {
   clampTargetTemperature,
   evaluateCoolingDemand,
   sanitizeBindings,
+  sanitizeDeviceIds,
   shouldAcceptExternalTargetTemp,
 } from '../../lib/ThermostatController';
-import { SeasonMode, ThermostatBindings } from '../../lib/types';
+import {
+  HeatPilotMode,
+  HeatPilotRole,
+  HeatPilotThermostatConfig,
+  SeasonMode,
+  ThermostatBindings,
+} from '../../lib/types';
 
 interface ThermostatDeviceSettings {
   minTemperature?: number;
@@ -20,7 +27,13 @@ interface ThermostatDeviceSettings {
   debounceMs?: number;
   autoCoolingOff?: boolean;
   coolingHysteresis?: number;
+  heatpilot_role?: HeatPilotRole;
+  heatpilot_satellite_active?: boolean;
+  heatpilot_fan_capability?: string;
+  heatpilot_fan_quiet_value?: string;
 }
+
+const STORE_KEY_HEATPILOT_DUAL_ACS = 'heatpilotDualAcDeviceIds';
 
 const DEFAULT_TARGET_TEMPERATURE = 20;
 const DEFAULT_DEBOUNCE_MS = 400;
@@ -34,6 +47,7 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
     sensorDeviceIds: [],
   };
 
+  private heatpilotDualAcDeviceIds: string[] = [];
   private sensorSubscriptions: CapabilitySubscriptionHandle[] = [];
   private targetTempSubscriptions: CapabilitySubscriptionHandle[] = [];
   private sensorReadings: Map<string, number> = new Map();
@@ -75,12 +89,116 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
     };
   }
 
+  public getHeatPilotConfig(): HeatPilotThermostatConfig {
+    const settings = this.getSettings() as ThermostatDeviceSettings;
+    const rawRole = settings.heatpilot_role;
+    const role: HeatPilotRole =
+      rawRole === 'reference' || rawRole === 'satellite' ? rawRole : 'none';
+    return {
+      role,
+      dualAcDeviceIds: [...this.heatpilotDualAcDeviceIds],
+      fanCapability: typeof settings.heatpilot_fan_capability === 'string'
+        ? settings.heatpilot_fan_capability.trim()
+        : '',
+      fanQuietValue: typeof settings.heatpilot_fan_quiet_value === 'string'
+        ? settings.heatpilot_fan_quiet_value.trim()
+        : '',
+      satelliteActive: settings.heatpilot_satellite_active !== false,
+    };
+  }
+
+  public async updateHeatPilotConfig(
+    partial: Partial<HeatPilotThermostatConfig>,
+  ): Promise<HeatPilotThermostatConfig> {
+    const app = this.getApp();
+    const current = this.getHeatPilotConfig();
+    const nextRole: HeatPilotRole =
+      partial.role === 'reference' || partial.role === 'satellite' || partial.role === 'none'
+        ? partial.role
+        : current.role;
+
+    if (nextRole === 'reference' && app.hasOtherReferenceThermostat(this.getThermostatId())) {
+      throw new Error(
+        this.translate(
+          'heatpilot.errors.duplicateReference',
+          'Another virtual thermostat is already configured as the HeatPilot reference room. Only one reference room is allowed.',
+        ),
+      );
+    }
+
+    const linkedCoolingSet = new Set(this.bindings.coolingDeviceIds);
+    const nextDualIds = partial.dualAcDeviceIds !== undefined
+      ? sanitizeDeviceIds(partial.dualAcDeviceIds).filter((id) => linkedCoolingSet.has(id))
+      : current.dualAcDeviceIds;
+
+    const removedDualIds: string[] = [];
+    if (current.role === 'reference' && nextRole !== 'reference') {
+      removedDualIds.push(...current.dualAcDeviceIds);
+    } else {
+      for (const id of current.dualAcDeviceIds) {
+        if (!nextDualIds.includes(id)) {
+          removedDualIds.push(id);
+        }
+      }
+    }
+
+    this.heatpilotDualAcDeviceIds = nextDualIds;
+    await this.setStoreValue(STORE_KEY_HEATPILOT_DUAL_ACS, nextDualIds);
+
+    const settingsUpdate: Record<string, unknown> = {};
+    if (partial.role !== undefined) {
+      settingsUpdate.heatpilot_role = nextRole;
+    }
+    if (partial.satelliteActive !== undefined) {
+      settingsUpdate.heatpilot_satellite_active = Boolean(partial.satelliteActive);
+    }
+    if (partial.fanCapability !== undefined) {
+      settingsUpdate.heatpilot_fan_capability = String(partial.fanCapability).trim();
+    }
+    if (partial.fanQuietValue !== undefined) {
+      settingsUpdate.heatpilot_fan_quiet_value = String(partial.fanQuietValue).trim();
+    }
+
+    if (Object.keys(settingsUpdate).length > 0 && typeof this.setSettings === 'function') {
+      await this.setSettings(settingsUpdate);
+    }
+
+    if (removedDualIds.length > 0) {
+      await app.notifyDualDevicesRemoved(removedDualIds);
+    }
+
+    return this.getHeatPilotConfig();
+  }
+
+  public async setHeatPilotStatus(mode: HeatPilotMode, reason: string): Promise<void> {
+    if (this.hasCapability('heatpilot_mode') && this.getCapabilityValue('heatpilot_mode') !== mode) {
+      await this.setCapabilityValue('heatpilot_mode', mode).catch(this.error);
+    }
+    if (this.hasCapability('heatpilot_reason') && this.getCapabilityValue('heatpilot_reason') !== reason) {
+      await this.setCapabilityValue('heatpilot_reason', reason).catch(this.error);
+    }
+  }
+
   public async onInit(): Promise<void> {
     this.isDestroyed = false;
     this.log(`VirtualThermostatDevice "${this.getName()}" initializing...`);
 
     const storedBindings = this.getStoreValue('bindings') as Partial<ThermostatBindings> | undefined;
     this.bindings = sanitizeBindings(storedBindings, this.buildSelfExcludeIds());
+
+    const storedDualIds = this.getStoreValue(STORE_KEY_HEATPILOT_DUAL_ACS);
+    const linkedCoolingSet = new Set(this.bindings.coolingDeviceIds);
+    this.heatpilotDualAcDeviceIds = sanitizeDeviceIds(storedDualIds).filter((id) =>
+      linkedCoolingSet.has(id),
+    );
+
+    // Ensure existing paired devices automatically gain HeatPilot capabilities on upgrade
+    if (!this.hasCapability('heatpilot_mode') && typeof this.addCapability === 'function') {
+      await this.addCapability('heatpilot_mode').catch(this.error);
+    }
+    if (!this.hasCapability('heatpilot_reason') && typeof this.addCapability === 'function') {
+      await this.addCapability('heatpilot_reason').catch(this.error);
+    }
 
     await this.applyDialOptionsFromSettings(this.getSettings() as ThermostatDeviceSettings);
 
@@ -89,6 +207,12 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
     }
     if (this.getCapabilityValue('onoff') === null) {
       await this.setCapabilityValue('onoff', false).catch(this.error);
+    }
+    if (this.hasCapability('heatpilot_mode') && this.getCapabilityValue('heatpilot_mode') === null) {
+      await this.setCapabilityValue('heatpilot_mode', 'DISABLED').catch(this.error);
+    }
+    if (this.hasCapability('heatpilot_reason') && this.getCapabilityValue('heatpilot_reason') === null) {
+      await this.setCapabilityValue('heatpilot_reason', '').catch(this.error);
     }
 
     const app = this.getApp();
@@ -127,6 +251,20 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
       throw new Error('Minimum temperature must be lower than maximum temperature.');
     }
 
+    const app = this.getApp();
+    if (
+      event.newSettings.heatpilot_role === 'reference' &&
+      typeof app.hasOtherReferenceThermostat === 'function' &&
+      app.hasOtherReferenceThermostat(this.getThermostatId())
+    ) {
+      throw new Error(
+        this.translate(
+          'heatpilot.errors.duplicateReference',
+          'Another virtual thermostat is already configured as the HeatPilot reference room. Only one reference room is allowed.',
+        ),
+      );
+    }
+
     await this.applyDialOptionsFromSettings(event.newSettings);
 
     if (
@@ -148,6 +286,21 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
       event.changedKeys.includes('coolingHysteresis')
     ) {
       await this.evaluateAndApplyCoolingDemand(false, undefined, event.newSettings);
+    }
+
+    if (
+      event.oldSettings.heatpilot_role === 'reference' &&
+      event.newSettings.heatpilot_role !== 'reference' &&
+      typeof app.notifyDualDevicesRemoved === 'function'
+    ) {
+      await app.notifyDualDevicesRemoved(this.heatpilotDualAcDeviceIds);
+    }
+
+    if (
+      event.changedKeys.some((k) => k.startsWith('heatpilot_')) &&
+      typeof app.notifyHeatPilotStateChanged === 'function'
+    ) {
+      app.notifyHeatPilotStateChanged('device_settings');
     }
   }
 
@@ -171,6 +324,18 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
     this.bindings = sanitized;
     await this.setStoreValue('bindings', sanitized);
     this.log(`Updated bindings for "${this.getName()}":`, JSON.stringify(sanitized));
+
+    // Prune any HeatPilot DUAL AC IDs that were unlinked from coolingDeviceIds
+    const newCoolingSet = new Set(sanitized.coolingDeviceIds);
+    const removedDualIds = this.heatpilotDualAcDeviceIds.filter((id) => !newCoolingSet.has(id));
+    if (removedDualIds.length > 0) {
+      this.heatpilotDualAcDeviceIds = this.heatpilotDualAcDeviceIds.filter((id) => newCoolingSet.has(id));
+      await this.setStoreValue(STORE_KEY_HEATPILOT_DUAL_ACS, this.heatpilotDualAcDeviceIds);
+      const app = this.getApp();
+      if (typeof app.notifyDualDevicesRemoved === 'function') {
+        await app.notifyDualDevicesRemoved(removedDualIds);
+      }
+    }
 
     await this.setupSubscriptions();
     return this.getBindings();
@@ -229,6 +394,14 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
       this.lastOutgoingTempDispatchMs = Date.now();
       await app.controller.applyTargetTemperature(seasonMode, this.bindings, value);
       this.lastOutgoingTempDispatchMs = Date.now();
+
+      if (
+        seasonMode === 'heat' &&
+        this.getHeatPilotConfig().role !== 'none' &&
+        typeof app.notifyHeatPilotStateChanged === 'function'
+      ) {
+        app.notifyHeatPilotStateChanged('target_temperature');
+      }
     };
 
     if (delayMs === 0) {
@@ -427,6 +600,11 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
     const app = this.getApp();
     if (app.getSeasonMode() === 'cool') {
       await this.evaluateAndApplyCoolingDemand(true, nextTemp);
+    } else if (
+      this.getHeatPilotConfig().role !== 'none' &&
+      typeof app.notifyHeatPilotStateChanged === 'function'
+    ) {
+      app.notifyHeatPilotStateChanged('external_target_temperature');
     }
   }
 

@@ -1,0 +1,15 @@
+{
+  "type": "string",
+  "title": {
+    "en": "HeatPilot reason",
+    "nl": "HeatPilot-reden"
+  },
+  "desc": {
+    "en": "Explanation for the current HeatPilot decision.",
+    "nl": "Toelichting op het huidige HeatPilot-besluit."
+  },
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor",
+  "insights": false
+}
