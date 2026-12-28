@@ -7,6 +7,7 @@ import {
   Logger,
 } from './types';
 import { isClimateRelevantDevice, isOwnAppDevice } from './ThermostatController';
+import { supportsHeatThermostatMode } from './HeatPilotClient';
 
 export interface CapabilitySubscriptionHandle {
   destroy(): void;
@@ -285,6 +286,7 @@ export class HomeyApiService implements DeviceGateway {
       capabilities,
       capabilitiesObj,
       isClimateRelevant: isClimateRelevantDevice(deviceClass, capabilities, name),
+      supportsHeatMode: supportsHeatThermostatMode(capabilities, rawCapsObj.thermostat_mode),
     };
   }
 }

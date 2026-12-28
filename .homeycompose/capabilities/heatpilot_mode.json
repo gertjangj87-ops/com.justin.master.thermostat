@@ -1,0 +1,15 @@
+{
+  "type": "string",
+  "title": {
+    "en": "HeatPilot mode",
+    "nl": "HeatPilot-modus"
+  },
+  "desc": {
+    "en": "Current HeatPilot DUAL auxiliary heating mode for this virtual thermostat.",
+    "nl": "Huidige HeatPilot DUAL-bijverwarmingsmodus voor deze virtuele thermostaat."
+  },
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor",
+  "insights": false
+}

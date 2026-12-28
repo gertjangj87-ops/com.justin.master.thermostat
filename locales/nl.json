@@ -62,5 +62,59 @@
     "chipCool": "Koelen",
     "chipSensor": "Sensor",
     "chipNone": "geen"
+  },
+  "heatpilot": {
+    "title": "HeatPilot (DUAL-bijverwarming)",
+    "subtitle": "Koppel met een lokale HeatPilot-lite API om geselecteerde airco's in Wintermodus als stille bijverwarming te gebruiken terwijl stadsverwarming onaangeraakt blijft.",
+    "enabledLabel": "HeatPilot DUAL-integratie inschakelen",
+    "urlLabel": "HeatPilot basis-URL",
+    "apiKeyLabel": "API-sleutel (X-API-Key)",
+    "pollIntervalLabel": "Evaluatie-interval (minuten, 5–60)",
+    "homeStateLabel": "Huisstatus",
+    "homeStates": {
+      "wakker": "Wakker",
+      "slapen": "Slapen",
+      "afwezig": "Afwezig",
+      "vakantie": "Vakantie"
+    },
+    "saveSettings": "HeatPilot-instellingen opslaan",
+    "saving": "Opslaan...",
+    "saved": "HeatPilot-instellingen opgeslagen.",
+    "testConnection": "Test verbinding",
+    "testing": "Testen...",
+    "testOk": "Verbonden met HeatPilot",
+    "testShadowYes": "Shadow Mode (dry_run): JA",
+    "testShadowNo": "Shadow Mode (dry_run): NEE (live)",
+    "testStale": "Verouderde data",
+    "testFresh": "Data actueel",
+    "testFailed": "Verbinding mislukt",
+    "statusTitle": "Actuele status",
+    "statusMode": "Modus",
+    "statusReason": "Reden",
+    "statusBlockingRoom": "Blokkerende kamer",
+    "statusDryRun": "Shadow Mode (dry_run)",
+    "statusHomeState": "Huisstatus",
+    "statusLastSuccess": "Laatste succesvolle evaluatie",
+    "statusNone": "—",
+    "yes": "Ja",
+    "no": "Nee",
+    "editHeatPilot": "HeatPilot",
+    "roleLabel": "HeatPilot-rol",
+    "roles": {
+      "none": "Geen",
+      "reference": "Referentieruimte",
+      "satellite": "Satellietkamer"
+    },
+    "dualAcLabel": "DUAL-bijverwarming airco('s) (uit gekoppelde Koelapparaten)",
+    "noCoolingDevices": "Nog geen koelapparaten gekoppeld aan deze thermostaat. Koppel eerst een airco via Apparaten bewerken.",
+    "noHeatModeWarning": "Let op: dit apparaat heeft geen thermostat_mode met \"heat\". Selecteer geen ventilatoren of alleen-koelende apparaten voor Winter-bijverwarming.",
+    "fanCapLabel": "Optionele ventilator-capability (bijv. fan_mode)",
+    "fanQuietLabel": "Optionele stille ventilatorwaarde (bijv. quiet)",
+    "satelliteActiveLabel": "Satellietkamer actief (telt mee in HeatPilot-guard)",
+    "errors": {
+      "duplicateReference": "Er is al een andere virtuele thermostaat ingesteld als HeatPilot-referentieruimte. Maximaal één referentieruimte is toegestaan.",
+      "missingReferenceReading": "Kamertemperatuur of doeltemperatuur van de referentieruimte ontbreekt.",
+      "unreachable": "HeatPilot niet bereikbaar"
+    }
   }
 }

@@ -248,6 +248,116 @@
       text-align: center;
       padding: 18px 8px;
     }
+
+    .hp-field {
+      margin-bottom: 10px;
+    }
+
+    .hp-field label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .hp-field input[type="text"],
+    .hp-field input[type="password"],
+    .hp-field input[type="number"],
+    .hp-field select {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 13px;
+      background: #FFFFFF;
+      color: var(--text);
+    }
+
+    .hp-check-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      margin-bottom: 10px;
+      cursor: pointer;
+    }
+
+    .hp-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .hp-feedback {
+      margin-top: 10px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      display: none;
+    }
+
+    .hp-feedback.ok {
+      display: block;
+      background: var(--sensor-bg);
+      color: var(--sensor);
+    }
+
+    .hp-feedback.err {
+      display: block;
+      background: var(--heat-bg);
+      color: var(--heat);
+    }
+
+    .hp-status-box {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+
+    .hp-status-title {
+      font-weight: 600;
+      margin-bottom: 6px;
+      color: var(--text);
+    }
+
+    .hp-status-grid {
+      display: grid;
+      grid-template-columns: 150px 1fr;
+      gap: 4px 10px;
+    }
+
+    .hp-status-key { color: var(--muted); }
+    .hp-status-val { color: var(--text); font-weight: 500; word-break: break-word; }
+
+    .chip.hp-role { background: #EDE7F6; color: #512DA8; }
+    .chip.hp-mode { background: #E8F0FE; color: #1967D2; }
+    .chip.hp-err { background: var(--heat-bg); color: var(--heat); }
+
+    .thermostat-actions {
+      display: flex;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .hp-ac-item {
+      padding: 6px 8px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #FFFFFF;
+      margin-bottom: 6px;
+    }
+
+    .hp-ac-warn {
+      margin-top: 4px;
+      font-size: 11px;
+      color: var(--warn);
+    }
   </style>
 </head>
 <body>
@@ -271,6 +381,53 @@
     </div>
   </div>
 
+  <div class="card" id="heatpilotCard">
+    <h2 id="hpTitle">HeatPilot (DUAL Auxiliary Heating)</h2>
+    <p id="hpSubtitle" class="subtitle">Connect to a local HeatPilot-lite API to use selected cooling ACs as quiet auxiliary heating in Winter mode while leaving district heating untouched.</p>
+
+    <label class="hp-check-row">
+      <input id="hpEnabled" type="checkbox" />
+      <span id="hpEnabledLabel">Enable HeatPilot DUAL integration</span>
+    </label>
+
+    <div class="hp-field">
+      <label id="hpUrlLabel" for="hpUrl">HeatPilot Base URL</label>
+      <input id="hpUrl" type="text" placeholder="http://192.168.1.62:8090" />
+    </div>
+
+    <div class="hp-field">
+      <label id="hpApiKeyLabel" for="hpApiKey">API Key (X-API-Key)</label>
+      <input id="hpApiKey" type="password" autocomplete="off" />
+    </div>
+
+    <div class="hp-field">
+      <label id="hpPollLabel" for="hpPollInterval">Poll Interval (minutes, 5–60)</label>
+      <input id="hpPollInterval" type="number" min="5" max="60" step="1" value="15" />
+    </div>
+
+    <div class="hp-field">
+      <label id="hpHomeStateLabel" for="hpHomeState">Home State</label>
+      <select id="hpHomeState">
+        <option value="wakker">Awake (wakker)</option>
+        <option value="slapen">Sleeping (slapen)</option>
+        <option value="afwezig">Away (afwezig)</option>
+        <option value="vakantie">Vacation (vakantie)</option>
+      </select>
+    </div>
+
+    <div class="hp-actions">
+      <button id="hpSaveBtn" type="button" class="btn-primary">Save HeatPilot Settings</button>
+      <button id="hpTestBtn" type="button" class="btn-secondary">Test Connection</button>
+    </div>
+
+    <div id="hpFeedback" class="hp-feedback" role="status"></div>
+
+    <div class="hp-status-box">
+      <div id="hpStatusTitle" class="hp-status-title">Live Status</div>
+      <div id="hpStatusGrid" class="hp-status-grid"></div>
+    </div>
+  </div>
+
   <script type="text/javascript">
     function onHomeyReady(Homey) {
       var isReady = false;
@@ -280,16 +437,43 @@
         devices: [],
         duplicateAssignments: {},
         editingId: null,
+        editingHpId: null,
         draftHeat: new Set(),
         draftCool: new Set(),
         draftSensor: new Set(),
         search: '',
         showAll: false,
+        heatpilot: {
+          settings: {
+            enabled: false,
+            url: 'http://192.168.1.62:8090',
+            apiKey: '',
+            pollIntervalMin: 15,
+            homeState: 'wakker',
+          },
+          status: {
+            mode: 'DISABLED',
+            reason: '',
+            dryRun: null,
+            blockingRoom: null,
+            homeState: 'wakker',
+            lastSuccessAt: null,
+          },
+        },
       };
 
       var heatBtn = document.getElementById('heatBtn');
       var coolBtn = document.getElementById('coolBtn');
       var container = document.getElementById('thermostatsContainer');
+      var hpEnabledEl = document.getElementById('hpEnabled');
+      var hpUrlEl = document.getElementById('hpUrl');
+      var hpApiKeyEl = document.getElementById('hpApiKey');
+      var hpPollEl = document.getElementById('hpPollInterval');
+      var hpHomeStateEl = document.getElementById('hpHomeState');
+      var hpSaveBtn = document.getElementById('hpSaveBtn');
+      var hpTestBtn = document.getElementById('hpTestBtn');
+      var hpFeedbackEl = document.getElementById('hpFeedback');
+      var hpStatusGridEl = document.getElementById('hpStatusGrid');
 
       function t(key, fallback) {
         if (Homey && typeof Homey.__ === 'function') {
@@ -322,6 +506,237 @@
           'settings.thermostatsSubtitle',
           'Overview of all virtual thermostats and their opted-in devices. Click Edit Devices to adjust bindings without breaking Flows.'
         );
+        document.getElementById('hpTitle').textContent = t('heatpilot.title', 'HeatPilot (DUAL Auxiliary Heating)');
+        document.getElementById('hpSubtitle').textContent = t(
+          'heatpilot.subtitle',
+          'Connect to a local HeatPilot-lite API to use selected cooling ACs as quiet auxiliary heating in Winter mode while leaving district heating untouched.'
+        );
+        document.getElementById('hpEnabledLabel').textContent = t('heatpilot.enabledLabel', 'Enable HeatPilot DUAL integration');
+        document.getElementById('hpUrlLabel').textContent = t('heatpilot.urlLabel', 'HeatPilot Base URL');
+        document.getElementById('hpApiKeyLabel').textContent = t('heatpilot.apiKeyLabel', 'API Key (X-API-Key)');
+        document.getElementById('hpPollLabel').textContent = t('heatpilot.pollIntervalLabel', 'Poll Interval (minutes, 5–60)');
+        document.getElementById('hpHomeStateLabel').textContent = t('heatpilot.homeStateLabel', 'Home State');
+        hpSaveBtn.textContent = t('heatpilot.saveSettings', 'Save HeatPilot Settings');
+        hpTestBtn.textContent = t('heatpilot.testConnection', 'Test Connection');
+        document.getElementById('hpStatusTitle').textContent = t('heatpilot.statusTitle', 'Live Status');
+
+        var stateOptions = hpHomeStateEl.options;
+        for (var i = 0; i < stateOptions.length; i++) {
+          var v = stateOptions[i].value;
+          stateOptions[i].textContent = t('heatpilot.homeStates.' + v, stateOptions[i].textContent);
+        }
+      }
+
+      function showHpFeedback(message, isError) {
+        hpFeedbackEl.textContent = message;
+        hpFeedbackEl.className = 'hp-feedback ' + (isError ? 'err' : 'ok');
+      }
+
+      function renderHeatPilotSection() {
+        var s = state.heatpilot.settings || {};
+        var st = state.heatpilot.status || {};
+        hpEnabledEl.checked = Boolean(s.enabled);
+        hpUrlEl.value = s.url || 'http://192.168.1.62:8090';
+        hpApiKeyEl.value = s.apiKey || '';
+        hpPollEl.value = String(s.pollIntervalMin || 15);
+        hpHomeStateEl.value = s.homeState || 'wakker';
+
+        while (hpStatusGridEl.firstChild) {
+          hpStatusGridEl.removeChild(hpStatusGridEl.firstChild);
+        }
+
+        var noneStr = t('heatpilot.statusNone', '—');
+        var dryRunStr = st.dryRun === null || st.dryRun === undefined
+          ? noneStr
+          : (st.dryRun ? t('heatpilot.yes', 'Yes') : t('heatpilot.no', 'No'));
+        var lastSuccessStr = st.lastSuccessAt ? new Date(st.lastSuccessAt).toLocaleString() : noneStr;
+        var rows = [
+          [t('heatpilot.statusMode', 'Mode'), st.mode || 'DISABLED'],
+          [t('heatpilot.statusReason', 'Reason'), st.reason || noneStr],
+          [t('heatpilot.statusBlockingRoom', 'Blocking room'), st.blockingRoom || noneStr],
+          [t('heatpilot.statusDryRun', 'Shadow Mode (dry_run)'), dryRunStr],
+          [t('heatpilot.statusHomeState', 'Home state'), t('heatpilot.homeStates.' + (st.homeState || 'wakker'), st.homeState || 'wakker')],
+          [t('heatpilot.statusLastSuccess', 'Last successful evaluation'), lastSuccessStr],
+        ];
+
+        rows.forEach(function (pair) {
+          var kEl = document.createElement('div');
+          kEl.className = 'hp-status-key';
+          kEl.textContent = pair[0];
+          var vEl = document.createElement('div');
+          vEl.className = 'hp-status-val';
+          vEl.textContent = String(pair[1]);
+          hpStatusGridEl.appendChild(kEl);
+          hpStatusGridEl.appendChild(vEl);
+        });
+      }
+
+      function buildThermostatHeatPilotEditor(item) {
+        var hp = item.heatpilot || {
+          role: 'none',
+          dualAcDeviceIds: [],
+          fanCapability: '',
+          fanQuietValue: '',
+          satelliteActive: true,
+        };
+        var draftDual = new Set(hp.dualAcDeviceIds || []);
+
+        var panel = document.createElement('div');
+        panel.className = 'editor-panel';
+
+        var roleField = document.createElement('div');
+        roleField.className = 'hp-field';
+        var roleLabel = document.createElement('label');
+        roleLabel.textContent = t('heatpilot.roleLabel', 'HeatPilot Role');
+        var roleSelect = document.createElement('select');
+        ['none', 'reference', 'satellite'].forEach(function (r) {
+          var opt = document.createElement('option');
+          opt.value = r;
+          opt.textContent = t('heatpilot.roles.' + r, r);
+          if (hp.role === r) opt.selected = true;
+          roleSelect.appendChild(opt);
+        });
+        roleField.appendChild(roleLabel);
+        roleField.appendChild(roleSelect);
+        panel.appendChild(roleField);
+
+        // Reference-only section
+        var refSection = document.createElement('div');
+        var acLabel = document.createElement('div');
+        acLabel.style.fontSize = '12px';
+        acLabel.style.fontWeight = '600';
+        acLabel.style.color = '#626E7C';
+        acLabel.style.marginBottom = '6px';
+        acLabel.textContent = t('heatpilot.dualAcLabel', 'DUAL Auxiliary Heating AC(s) (from linked Cooling devices)');
+        refSection.appendChild(acLabel);
+
+        var coolingIds = (item.bindings && item.bindings.coolingDeviceIds) || [];
+        if (coolingIds.length === 0) {
+          var emptyAc = document.createElement('div');
+          emptyAc.className = 'edit-meta';
+          emptyAc.style.marginBottom = '8px';
+          emptyAc.textContent = t('heatpilot.noCoolingDevices', 'No Cooling devices linked to this thermostat yet.');
+          refSection.appendChild(emptyAc);
+        } else {
+          coolingIds.forEach(function (cid) {
+            var dev = deviceById(cid);
+            var box = document.createElement('div');
+            box.className = 'hp-ac-item';
+
+            var row = document.createElement('label');
+            row.className = 'hp-check-row';
+            row.style.marginBottom = '0';
+
+            var cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = draftDual.has(cid);
+            cb.addEventListener('change', function () {
+              if (cb.checked) draftDual.add(cid);
+              else draftDual.delete(cid);
+            });
+
+            var nameSpan = document.createElement('span');
+            nameSpan.textContent = dev ? (dev.name + ' (' + dev.zoneName + ')') : cid;
+
+            row.appendChild(cb);
+            row.appendChild(nameSpan);
+            box.appendChild(row);
+
+            if (dev && dev.supportsHeatMode === false) {
+              var warn = document.createElement('div');
+              warn.className = 'hp-ac-warn';
+              warn.textContent = t('heatpilot.noHeatModeWarning', 'Warning: this device does not advertise thermostat_mode "heat".');
+              box.appendChild(warn);
+            }
+
+            refSection.appendChild(box);
+          });
+        }
+
+        var fanCapField = document.createElement('div');
+        fanCapField.className = 'hp-field';
+        var fanCapLabel = document.createElement('label');
+        fanCapLabel.textContent = t('heatpilot.fanCapLabel', 'Optional Fan Capability (e.g. fan_mode)');
+        var fanCapInput = document.createElement('input');
+        fanCapInput.type = 'text';
+        fanCapInput.value = hp.fanCapability || '';
+        fanCapField.appendChild(fanCapLabel);
+        fanCapField.appendChild(fanCapInput);
+        refSection.appendChild(fanCapField);
+
+        var fanValField = document.createElement('div');
+        fanValField.className = 'hp-field';
+        var fanValLabel = document.createElement('label');
+        fanValLabel.textContent = t('heatpilot.fanQuietLabel', 'Optional Quiet Fan Value (e.g. quiet)');
+        var fanValInput = document.createElement('input');
+        fanValInput.type = 'text';
+        fanValInput.value = hp.fanQuietValue || '';
+        fanValField.appendChild(fanValLabel);
+        fanValField.appendChild(fanValInput);
+        refSection.appendChild(fanValField);
+        panel.appendChild(refSection);
+
+        // Satellite-only section
+        var satSection = document.createElement('div');
+        var satRow = document.createElement('label');
+        satRow.className = 'hp-check-row';
+        var satCb = document.createElement('input');
+        satCb.type = 'checkbox';
+        satCb.checked = hp.satelliteActive !== false;
+        var satSpan = document.createElement('span');
+        satSpan.textContent = t('heatpilot.satelliteActiveLabel', 'Satellite room active (counts in HeatPilot guard)');
+        satRow.appendChild(satCb);
+        satRow.appendChild(satSpan);
+        satSection.appendChild(satRow);
+        panel.appendChild(satSection);
+
+        function syncVisibility() {
+          refSection.style.display = roleSelect.value === 'reference' ? 'block' : 'none';
+          satSection.style.display = roleSelect.value === 'satellite' ? 'block' : 'none';
+        }
+        roleSelect.addEventListener('change', syncVisibility);
+        syncVisibility();
+
+        var actions = document.createElement('div');
+        actions.className = 'editor-actions';
+
+        var cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'btn-secondary';
+        cancelBtn.textContent = t('settings.cancelButton', 'Cancel');
+        cancelBtn.addEventListener('click', function () {
+          state.editingHpId = null;
+          renderThermostats();
+        });
+
+        var saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'btn-primary';
+        saveBtn.textContent = t('settings.saveChanges', 'Save Changes');
+        saveBtn.addEventListener('click', function () {
+          saveBtn.disabled = true;
+          var payload = {
+            role: roleSelect.value,
+            dualAcDeviceIds: Array.from(draftDual),
+            fanCapability: (fanCapInput.value || '').trim(),
+            fanQuietValue: (fanValInput.value || '').trim(),
+            satelliteActive: Boolean(satCb.checked),
+          };
+          Homey.api('PUT', '/thermostats/' + encodeURIComponent(item.deviceId) + '/heatpilot', payload, function (err) {
+            if (err) {
+              saveBtn.disabled = false;
+              Homey.alert(err.message || String(err));
+              return;
+            }
+            state.editingHpId = null;
+            loadOverview();
+          });
+        });
+
+        actions.appendChild(cancelBtn);
+        actions.appendChild(saveBtn);
+        panel.appendChild(actions);
+        return panel;
       }
 
       function escapeHtml(str) {
@@ -513,21 +928,34 @@
             }
           });
 
-          html += '<div class="thermostat-item">';
+          html += '<div class="thermostat-item" data-thermostat-card="' + escapeHtml(item.deviceId) + '">';
           html += '<div class="thermostat-top">';
           html += '<div>';
           html += '<div class="thermostat-name">' + escapeHtml(item.name) + '</div>';
           html += '<div class="thermostat-meta">' + escapeHtml(zoneLabel + ': ' + item.zoneName + ' · ' + targetLabel + ': ' + targetStr + ' · ' + measuredLabel + ': ' + measuredStr) + '</div>';
           html += '</div>';
+          html += '<div class="thermostat-actions">';
           if (state.editingId !== item.deviceId) {
             html += '<button type="button" class="btn-secondary" data-action="open-edit" data-device-id="' + escapeHtml(item.deviceId) + '">' + escapeHtml(t('settings.editDevices', 'Edit Devices')) + '</button>';
           }
+          if (state.editingHpId !== item.deviceId) {
+            html += '<button type="button" class="btn-secondary" data-action="open-hp-edit" data-device-id="' + escapeHtml(item.deviceId) + '">' + escapeHtml(t('heatpilot.editHeatPilot', 'HeatPilot')) + '</button>';
+          }
+          html += '</div>';
           html += '</div>';
 
           html += '<div class="chip-group">';
           html += renderChips(item.bindings.heatingDeviceIds, 'heat', chipHeat);
           html += renderChips(item.bindings.coolingDeviceIds, 'cool', chipCool);
           html += renderChips(item.bindings.sensorDeviceIds, 'sensor', chipSensor);
+          if (item.heatpilot && item.heatpilot.role && item.heatpilot.role !== 'none') {
+            var roleText = t('heatpilot.roles.' + item.heatpilot.role, item.heatpilot.role);
+            html += '<span class="chip hp-role">' + escapeHtml('HeatPilot: ' + roleText) + '</span>';
+          }
+          if (item.heatpilotMode && item.heatpilotMode !== 'DISABLED') {
+            var modeCls = item.heatpilotMode === 'ERROR' ? 'hp-err' : 'hp-mode';
+            html += '<span class="chip ' + modeCls + '">' + escapeHtml(item.heatpilotMode) + '</span>';
+          }
           html += '</div>';
 
           if (warnings.length > 0) {
@@ -542,6 +970,19 @@
         });
 
         container.innerHTML = html;
+
+        if (state.editingHpId) {
+          var hpItem = state.thermostats.find(function (x) { return x.deviceId === state.editingHpId; });
+          if (hpItem) {
+            var cards = container.querySelectorAll('.thermostat-item');
+            for (var c = 0; c < cards.length; c++) {
+              if (cards[c].getAttribute('data-thermostat-card') === state.editingHpId) {
+                cards[c].appendChild(buildThermostatHeatPilotEditor(hpItem));
+                break;
+              }
+            }
+          }
+        }
 
         var searchEl = document.getElementById('editorSearch');
         if (searchEl) {
@@ -570,8 +1011,12 @@
           state.thermostats = data.thermostats || [];
           state.devices = data.devices || [];
           state.duplicateAssignments = data.duplicateAssignments || {};
+          if (data.heatpilot) {
+            state.heatpilot = data.heatpilot;
+          }
           renderSeasonButtons();
           renderThermostats();
+          renderHeatPilotSection();
           markReadyOnce();
         });
       }
@@ -619,12 +1064,17 @@
           var found = state.thermostats.find(function (item) { return item.deviceId === deviceId; });
           if (!found) return;
           state.editingId = deviceId;
+          state.editingHpId = null;
           state.draftHeat = new Set(found.bindings.heatingDeviceIds || []);
           state.draftCool = new Set(found.bindings.coolingDeviceIds || []);
           state.draftSensor = new Set(found.bindings.sensorDeviceIds || []);
           state.search = '';
           var hasClimate = state.devices.some(function (d) { return d.isClimateRelevant; });
           state.showAll = state.devices.length > 0 && !hasClimate;
+          renderThermostats();
+        } else if (action === 'open-hp-edit') {
+          state.editingHpId = deviceId;
+          state.editingId = null;
           renderThermostats();
         } else if (action === 'cancel-edit') {
           state.editingId = null;
@@ -646,6 +1096,51 @@
             loadOverview();
           });
         }
+      });
+
+      hpSaveBtn.addEventListener('click', function () {
+        hpSaveBtn.disabled = true;
+        hpSaveBtn.textContent = t('heatpilot.saving', 'Saving...');
+        var payload = {
+          enabled: Boolean(hpEnabledEl.checked),
+          url: (hpUrlEl.value || '').trim(),
+          apiKey: hpApiKeyEl.value || '',
+          pollIntervalMin: Number(hpPollEl.value || 15),
+          homeState: hpHomeStateEl.value || 'wakker',
+        };
+        Homey.api('PUT', '/heatpilot/settings', payload, function (err) {
+          hpSaveBtn.disabled = false;
+          hpSaveBtn.textContent = t('heatpilot.saveSettings', 'Save HeatPilot Settings');
+          if (err) {
+            showHpFeedback((err.message || String(err)), true);
+            return;
+          }
+          showHpFeedback(t('heatpilot.saved', 'HeatPilot settings saved.'), false);
+          loadOverview();
+        });
+      });
+
+      hpTestBtn.addEventListener('click', function () {
+        hpTestBtn.disabled = true;
+        hpTestBtn.textContent = t('heatpilot.testing', 'Testing...');
+        var url = (hpUrlEl.value || '').trim();
+        Homey.api('POST', '/heatpilot/test', { url: url }, function (err, res) {
+          hpTestBtn.disabled = false;
+          hpTestBtn.textContent = t('heatpilot.testConnection', 'Test Connection');
+          if (err) {
+            showHpFeedback(t('heatpilot.testFailed', 'Connection failed') + ': ' + (err.message || String(err)), true);
+            return;
+          }
+          var shadow = res && res.dry_run
+            ? t('heatpilot.testShadowYes', 'Shadow Mode (dry_run): YES')
+            : t('heatpilot.testShadowNo', 'Shadow Mode (dry_run): NO (live)');
+          var vpStale = res && res.venuspilot && res.venuspilot.stale;
+          var wStale = res && res.weather && res.weather.stale;
+          var fresh = (vpStale || wStale)
+            ? t('heatpilot.testStale', 'Stale data')
+            : t('heatpilot.testFresh', 'Data fresh');
+          showHpFeedback(t('heatpilot.testOk', 'Connected to HeatPilot') + ' · ' + shadow + ' · ' + fresh, false);
+        });
       });
 
       applyStaticTranslations();

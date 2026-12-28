@@ -42,10 +42,76 @@
     "updateThermostatBindings": {
       "method": "PUT",
       "path": "/thermostats/:deviceId/bindings"
+    },
+    "updateHeatPilotSettings": {
+      "method": "PUT",
+      "path": "/heatpilot/settings"
+    },
+    "testHeatPilotConnection": {
+      "method": "POST",
+      "path": "/heatpilot/test"
+    },
+    "updateThermostatHeatPilotConfig": {
+      "method": "PUT",
+      "path": "/thermostats/:deviceId/heatpilot"
     }
   },
   "flow": {
     "triggers": [
+      {
+        "id": "heatpilot_mode_changed",
+        "title": {
+          "en": "HeatPilot mode changed",
+          "nl": "HeatPilot-modus is veranderd"
+        },
+        "tokens": [
+          {
+            "name": "mode",
+            "type": "string",
+            "title": {
+              "en": "Mode",
+              "nl": "Modus"
+            },
+            "example": {
+              "en": "DUAL",
+              "nl": "DUAL"
+            }
+          },
+          {
+            "name": "reason",
+            "type": "string",
+            "title": {
+              "en": "Reason",
+              "nl": "Reden"
+            },
+            "example": {
+              "en": "Airco 60% cheaper than district heating",
+              "nl": "Airco 60% goedkoper dan Eneco; alle actieve kamers op temperatuur"
+            }
+          },
+          {
+            "name": "dry_run",
+            "type": "boolean",
+            "title": {
+              "en": "Shadow Mode (dry_run)",
+              "nl": "Shadow Mode (dry_run)"
+            },
+            "example": true
+          },
+          {
+            "name": "blocking_room",
+            "type": "string",
+            "title": {
+              "en": "Blocking room",
+              "nl": "Blokkerende kamer"
+            },
+            "example": {
+              "en": "Office 1",
+              "nl": "Kantoor 1"
+            }
+          }
+        ]
+      },
       {
         "id": "season_mode_changed",
         "title": {
@@ -81,6 +147,71 @@
       }
     ],
     "conditions": [
+      {
+        "id": "heatpilot_mode_is",
+        "title": {
+          "en": "HeatPilot mode !{{is|is not}} [[mode]]",
+          "nl": "HeatPilot-modus !{{is|is niet}} [[mode]]"
+        },
+        "titleFormatted": {
+          "en": "HeatPilot mode !{{is|is not}} [[mode]]",
+          "nl": "HeatPilot-modus !{{is|is niet}} [[mode]]"
+        },
+        "args": [
+          {
+            "name": "mode",
+            "type": "dropdown",
+            "title": {
+              "en": "Mode",
+              "nl": "Modus"
+            },
+            "values": [
+              {
+                "id": "DUAL",
+                "label": {
+                  "en": "DUAL",
+                  "nl": "DUAL"
+                }
+              },
+              {
+                "id": "OFF",
+                "label": {
+                  "en": "OFF",
+                  "nl": "OFF"
+                }
+              },
+              {
+                "id": "SHADOW_DUAL",
+                "label": {
+                  "en": "SHADOW_DUAL",
+                  "nl": "SHADOW_DUAL"
+                }
+              },
+              {
+                "id": "SHADOW_OFF",
+                "label": {
+                  "en": "SHADOW_OFF",
+                  "nl": "SHADOW_OFF"
+                }
+              },
+              {
+                "id": "ERROR",
+                "label": {
+                  "en": "ERROR",
+                  "nl": "ERROR"
+                }
+              },
+              {
+                "id": "DISABLED",
+                "label": {
+                  "en": "DISABLED",
+                  "nl": "DISABLED"
+                }
+              }
+            ]
+          }
+        ]
+      },
       {
         "id": "season_mode_is",
         "title": {
@@ -120,6 +251,106 @@
       }
     ],
     "actions": [
+      {
+        "id": "heatpilot_set_home_state",
+        "title": {
+          "en": "Set HeatPilot home state to [[state]]",
+          "nl": "Zet HeatPilot huisstatus op [[state]]"
+        },
+        "titleFormatted": {
+          "en": "Set HeatPilot home state to [[state]]",
+          "nl": "Zet HeatPilot huisstatus op [[state]]"
+        },
+        "args": [
+          {
+            "name": "state",
+            "type": "dropdown",
+            "title": {
+              "en": "Home state",
+              "nl": "Huisstatus"
+            },
+            "values": [
+              {
+                "id": "wakker",
+                "label": {
+                  "en": "Awake (wakker)",
+                  "nl": "Wakker"
+                }
+              },
+              {
+                "id": "slapen",
+                "label": {
+                  "en": "Sleeping (slapen)",
+                  "nl": "Slapen"
+                }
+              },
+              {
+                "id": "afwezig",
+                "label": {
+                  "en": "Away (afwezig)",
+                  "nl": "Afwezig"
+                }
+              },
+              {
+                "id": "vakantie",
+                "label": {
+                  "en": "Vacation (vakantie)",
+                  "nl": "Vakantie"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "heatpilot_set_satellite_active",
+        "title": {
+          "en": "Set HeatPilot satellite room [[device]] to [[active]]",
+          "nl": "Zet HeatPilot satellietkamer [[device]] op [[active]]"
+        },
+        "titleFormatted": {
+          "en": "Set HeatPilot satellite room [[device]] to [[active]]",
+          "nl": "Zet HeatPilot satellietkamer [[device]] op [[active]]"
+        },
+        "args": [
+          {
+            "name": "device",
+            "type": "autocomplete",
+            "title": {
+              "en": "Satellite room",
+              "nl": "Satellietkamer"
+            },
+            "placeholder": {
+              "en": "Choose a satellite thermostat...",
+              "nl": "Kies een satelliet-thermostaat..."
+            }
+          },
+          {
+            "name": "active",
+            "type": "dropdown",
+            "title": {
+              "en": "State",
+              "nl": "Status"
+            },
+            "values": [
+              {
+                "id": "true",
+                "label": {
+                  "en": "Active",
+                  "nl": "Actief"
+                }
+              },
+              {
+                "id": "false",
+                "label": {
+                  "en": "Inactive",
+                  "nl": "Inactief"
+                }
+              }
+            ]
+          }
+        ]
+      },
       {
         "id": "set_season_mode",
         "title": {
@@ -207,7 +438,9 @@
         "target_temperature",
         "measure_temperature",
         "onoff",
-        "season_mode_indicator"
+        "season_mode_indicator",
+        "heatpilot_mode",
+        "heatpilot_reason"
       ],
       "capabilitiesOptions": {
         "target_temperature": {
@@ -340,12 +573,126 @@
               "step": 50
             }
           ]
+        },
+        {
+          "type": "group",
+          "label": {
+            "en": "HeatPilot (DUAL Auxiliary Heating)",
+            "nl": "HeatPilot (DUAL-bijverwarming)"
+          },
+          "children": [
+            {
+              "id": "heatpilot_role",
+              "type": "dropdown",
+              "label": {
+                "en": "HeatPilot Role",
+                "nl": "HeatPilot-rol"
+              },
+              "hint": {
+                "en": "At most one virtual thermostat can be the Reference room (living room). Satellite rooms act as temperature guards.",
+                "nl": "Maximaal één virtuele thermostaat mag de Referentieruimte (woonkamer) zijn. Satellietkamers dienen als temperatuur-guard."
+              },
+              "value": "none",
+              "values": [
+                {
+                  "id": "none",
+                  "label": {
+                    "en": "None (ignored by HeatPilot)",
+                    "nl": "Geen (genegeerd door HeatPilot)"
+                  }
+                },
+                {
+                  "id": "reference",
+                  "label": {
+                    "en": "Reference room (living room)",
+                    "nl": "Referentieruimte (woonkamer)"
+                  }
+                },
+                {
+                  "id": "satellite",
+                  "label": {
+                    "en": "Satellite room (guard)",
+                    "nl": "Satellietkamer (guard)"
+                  }
+                }
+              ]
+            },
+            {
+              "id": "heatpilot_satellite_active",
+              "type": "checkbox",
+              "label": {
+                "en": "Satellite Room Active",
+                "nl": "Satellietkamer actief"
+              },
+              "hint": {
+                "en": "Only applies when role is Satellite. Determines whether this room counts in the HeatPilot guard.",
+                "nl": "Alleen van toepassing bij rol Satelliet. Bepaalt of deze kamer meetelt in de HeatPilot-guard."
+              },
+              "value": true
+            },
+            {
+              "id": "heatpilot_fan_capability",
+              "type": "text",
+              "label": {
+                "en": "Optional Fan Capability (Reference)",
+                "nl": "Optionele ventilator-capability (Referentie)"
+              },
+              "hint": {
+                "en": "Optional capability ID for quiet fan speed on the DUAL AC (e.g. fan_mode). Leave empty to skip.",
+                "nl": "Optionele capability-naam voor stille ventilatorstand op de DUAL-airco (bijv. fan_mode). Laat leeg om over te slaan."
+              },
+              "value": ""
+            },
+            {
+              "id": "heatpilot_fan_quiet_value",
+              "type": "text",
+              "label": {
+                "en": "Optional Quiet Fan Value (Reference)",
+                "nl": "Optionele stille ventilatorwaarde (Referentie)"
+              },
+              "hint": {
+                "en": "Value to set on the fan capability during DUAL heating (e.g. quiet). Leave empty to skip.",
+                "nl": "Waarde voor de ventilator-capability tijdens DUAL-bijverwarming (bijv. quiet). Laat leeg om over te slaan."
+              },
+              "value": ""
+            }
+          ]
         }
       ],
       "id": "virtual-thermostat"
     }
   ],
   "capabilities": {
+    "heatpilot_mode": {
+      "type": "string",
+      "title": {
+        "en": "HeatPilot mode",
+        "nl": "HeatPilot-modus"
+      },
+      "desc": {
+        "en": "Current HeatPilot DUAL auxiliary heating mode for this virtual thermostat.",
+        "nl": "Huidige HeatPilot DUAL-bijverwarmingsmodus voor deze virtuele thermostaat."
+      },
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": false
+    },
+    "heatpilot_reason": {
+      "type": "string",
+      "title": {
+        "en": "HeatPilot reason",
+        "nl": "HeatPilot-reden"
+      },
+      "desc": {
+        "en": "Explanation for the current HeatPilot decision.",
+        "nl": "Toelichting op het huidige HeatPilot-besluit."
+      },
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": false
+    },
     "season_mode": {
       "type": "enum",
       "title": {

@@ -1,0 +1,51 @@
+{
+  "id": "heatpilot_set_home_state",
+  "title": {
+    "en": "Set HeatPilot home state to [[state]]",
+    "nl": "Zet HeatPilot huisstatus op [[state]]"
+  },
+  "titleFormatted": {
+    "en": "Set HeatPilot home state to [[state]]",
+    "nl": "Zet HeatPilot huisstatus op [[state]]"
+  },
+  "args": [
+    {
+      "name": "state",
+      "type": "dropdown",
+      "title": {
+        "en": "Home state",
+        "nl": "Huisstatus"
+      },
+      "values": [
+        {
+          "id": "wakker",
+          "label": {
+            "en": "Awake (wakker)",
+            "nl": "Wakker"
+          }
+        },
+        {
+          "id": "slapen",
+          "label": {
+            "en": "Sleeping (slapen)",
+            "nl": "Slapen"
+          }
+        },
+        {
+          "id": "afwezig",
+          "label": {
+            "en": "Away (afwezig)",
+            "nl": "Afwezig"
+          }
+        },
+        {
+          "id": "vakantie",
+          "label": {
+            "en": "Vacation (vakantie)",
+            "nl": "Vakantie"
+          }
+        }
+      ]
+    }
+  ]
+}

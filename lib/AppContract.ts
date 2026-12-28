@@ -1,6 +1,15 @@
 import { HomeyApiService } from './HomeyApiService';
 import { ThermostatController } from './ThermostatController';
-import { AppOverviewPayload, SeasonMode, ThermostatBindings } from './types';
+import {
+  AppOverviewPayload,
+  HeatPilotHealthResponse,
+  HeatPilotHomeState,
+  HeatPilotMode,
+  HeatPilotSettings,
+  HeatPilotThermostatConfig,
+  SeasonMode,
+  ThermostatBindings,
+} from './types';
 
 export interface VirtualThermostatDeviceContract {
   getThermostatId(): string;
@@ -13,6 +22,9 @@ export interface VirtualThermostatDeviceContract {
   ): Promise<ThermostatBindings>;
   syncSeasonMode(mode: SeasonMode, resetOnOff?: boolean): Promise<void>;
   getCapabilityValue(capabilityId: string): unknown;
+  getHeatPilotConfig(): HeatPilotThermostatConfig;
+  updateHeatPilotConfig(config: Partial<HeatPilotThermostatConfig>): Promise<HeatPilotThermostatConfig>;
+  setHeatPilotStatus(mode: HeatPilotMode, reason: string): Promise<void>;
 }
 
 export interface SeasonSwitchDeviceContract {
@@ -29,4 +41,15 @@ export interface SeasonalThermostatAppContract {
     thermostatId: string,
     bindings: Partial<ThermostatBindings>,
   ): Promise<ThermostatBindings>;
+  getHeatPilotSettings(): HeatPilotSettings;
+  updateHeatPilotSettings(partial: Partial<HeatPilotSettings>): Promise<HeatPilotSettings>;
+  setHeatPilotHomeState(state: HeatPilotHomeState): Promise<HeatPilotHomeState>;
+  testHeatPilotConnection(urlOverride?: string): Promise<HeatPilotHealthResponse>;
+  updateThermostatHeatPilotConfig(
+    thermostatId: string,
+    config: Partial<HeatPilotThermostatConfig>,
+  ): Promise<HeatPilotThermostatConfig>;
+  hasOtherReferenceThermostat(excludeThermostatId: string): boolean;
+  notifyHeatPilotStateChanged(reason?: string): void;
+  notifyDualDevicesRemoved(deviceIds: string[]): Promise<void>;
 }

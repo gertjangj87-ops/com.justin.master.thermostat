@@ -5,12 +5,19 @@ import {
   VirtualThermostatDeviceContract,
 } from './lib/AppContract';
 import { HomeyApiService } from './lib/HomeyApiService';
+import { HeatPilotClient } from './lib/HeatPilotClient';
+import { HeatPilotCoordinator } from './lib/HeatPilotCoordinator';
 import {
   findDuplicateDeviceAssignments,
   ThermostatController,
 } from './lib/ThermostatController';
 import {
   AppOverviewPayload,
+  HeatPilotHealthResponse,
+  HeatPilotHomeState,
+  HeatPilotMode,
+  HeatPilotSettings,
+  HeatPilotThermostatConfig,
   SeasonMode,
   ThermostatBindings,
   ThermostatOverviewItem,
@@ -22,7 +29,9 @@ const DEFAULT_SEASON_MODE: SeasonMode = 'heat';
 class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermostatAppContract {
   public homeyApiService!: HomeyApiService;
   public controller!: ThermostatController;
+  public heatPilot!: HeatPilotCoordinator;
   private seasonChangedTrigger!: Homey.FlowCardTrigger;
+  private heatPilotModeChangedTrigger!: Homey.FlowCardTrigger;
   private seasonTransitionQueue: Promise<unknown> = Promise.resolve();
 
   public async onInit(): Promise<void> {
@@ -48,16 +57,43 @@ class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermost
     // Register Flow cards synchronously before any async HomeyAPI warm-up
     this.registerFlowCards();
 
+    // Initialize HeatPilot DUAL coordinator (zero network calls when disabled)
+    this.heatPilot = new HeatPilotCoordinator({
+      settings: this.homey.settings,
+      gateway: this.homeyApiService,
+      client: new HeatPilotClient(),
+      logger: {
+        log: (...args) => this.log(...args),
+        error: (...args) => this.error(...args),
+      },
+      timers: {
+        setTimeout: (fn, ms) => this.homey.setTimeout(fn, ms),
+        clearTimeout: (id) => this.homey.clearTimeout(id),
+        setInterval: (fn, ms) => this.homey.setInterval(fn, ms),
+        clearInterval: (id) => this.homey.clearInterval(id),
+        now: () => Date.now(),
+      },
+      getSeasonMode: () => this.getSeasonMode(),
+      getThermostats: () => this.getVirtualThermostatDevices(),
+      onModeChanged: async (tokens) => {
+        await this.heatPilotModeChangedTrigger.trigger(tokens);
+      },
+      translate: (key, fallback) => this.translate(key, fallback),
+    });
+
     // Warm up HomeyAPI in the background without blocking app startup
     void this.homeyApiService.ensureInitialized().catch((err) => {
       this.error('Deferred HomeyAPI initialization failed during startup:', err);
     });
+
+    this.heatPilot.start();
 
     this.log(`VenusPilot Master Thermostat initialized (season_mode=${this.getSeasonMode()}).`);
   }
 
   public async onUninit(): Promise<void> {
     this.log('VenusPilot Master Thermostat app shutting down...');
+    this.heatPilot?.destroy();
     this.homeyApiService?.destroy();
   }
 
@@ -111,6 +147,11 @@ class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermost
       }
     }
 
+    // Notify HeatPilot coordinator of season transition (after safety cooling shutoff)
+    if (this.heatPilot) {
+      await this.heatPilot.onSeasonChanged(nextMode);
+    }
+
     // Trigger Flow card
     const fallbackLabel = nextMode === 'cool' ? 'Cooling (Summer)' : 'Heating (Winter)';
     const label = this.translate(`season.${nextMode}`, fallbackLabel);
@@ -132,6 +173,8 @@ class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermost
       const targetTemp = device.getCapabilityValue('target_temperature');
       const measureTemp = device.getCapabilityValue('measure_temperature');
       const onoff = device.getCapabilityValue('onoff');
+      const rawHpMode = device.getCapabilityValue('heatpilot_mode');
+      const rawHpReason = device.getCapabilityValue('heatpilot_reason');
 
       return {
         deviceId: id,
@@ -141,6 +184,9 @@ class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermost
         measureTemperature: typeof measureTemp === 'number' ? measureTemp : null,
         onoff: Boolean(onoff),
         bindings: device.getBindings(),
+        heatpilot: device.getHeatPilotConfig(),
+        heatpilotMode: (typeof rawHpMode === 'string' && rawHpMode ? rawHpMode : 'DISABLED') as HeatPilotMode,
+        heatpilotReason: typeof rawHpReason === 'string' ? rawHpReason : '',
       };
     });
 
@@ -157,7 +203,64 @@ class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermost
       thermostats,
       devices,
       duplicateAssignments,
+      heatpilot: {
+        settings: this.heatPilot.getSettings(),
+        status: this.heatPilot.getStatusSnapshot(),
+      },
     };
+  }
+
+  public getHeatPilotSettings(): HeatPilotSettings {
+    return this.heatPilot.getSettings();
+  }
+
+  public async updateHeatPilotSettings(
+    partial: Partial<HeatPilotSettings>,
+  ): Promise<HeatPilotSettings> {
+    return this.heatPilot.updateSettings(partial);
+  }
+
+  public async setHeatPilotHomeState(state: HeatPilotHomeState): Promise<HeatPilotHomeState> {
+    return this.heatPilot.setHomeState(state);
+  }
+
+  public async testHeatPilotConnection(urlOverride?: string): Promise<HeatPilotHealthResponse> {
+    return this.heatPilot.testConnection(urlOverride);
+  }
+
+  public hasOtherReferenceThermostat(excludeThermostatId: string): boolean {
+    return this.getVirtualThermostatDevices().some(
+      (device) =>
+        device.getThermostatId() !== excludeThermostatId &&
+        device.getHeatPilotConfig().role === 'reference',
+    );
+  }
+
+  public async updateThermostatHeatPilotConfig(
+    thermostatId: string,
+    config: Partial<HeatPilotThermostatConfig>,
+  ): Promise<HeatPilotThermostatConfig> {
+    const target = this.getVirtualThermostatDevices().find(
+      (device) => device.getThermostatId() === thermostatId,
+    );
+
+    if (!target) {
+      throw new Error(`Virtual thermostat "${thermostatId}" not found.`);
+    }
+
+    const updated = await target.updateHeatPilotConfig(config);
+    await this.heatPilot.onThermostatConfigChanged();
+    return updated;
+  }
+
+  public notifyHeatPilotStateChanged(): void {
+    this.heatPilot?.scheduleEvaluation();
+  }
+
+  public async notifyDualDevicesRemoved(deviceIds: string[]): Promise<void> {
+    if (this.heatPilot) {
+      await this.heatPilot.handleDualDevicesRemoved(deviceIds);
+    }
   }
 
   public async updateThermostatBindings(
@@ -213,6 +316,47 @@ class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermost
       }
       await this.setSeasonMode(args.mode);
     });
+
+    // HeatPilot Flow cards
+    this.heatPilotModeChangedTrigger = this.homey.flow.getTriggerCard('heatpilot_mode_changed');
+
+    const hpModeCondition = this.homey.flow.getConditionCard('heatpilot_mode_is');
+    hpModeCondition.registerRunListener(async (args: { mode?: HeatPilotMode }) => {
+      return this.heatPilot.getCurrentMode() === args.mode;
+    });
+
+    const hpSetHomeStateAction = this.homey.flow.getActionCard('heatpilot_set_home_state');
+    hpSetHomeStateAction.registerRunListener(async (args: { state?: HeatPilotHomeState }) => {
+      if (!args.state) {
+        throw new Error('Missing home state argument.');
+      }
+      await this.setHeatPilotHomeState(args.state);
+    });
+
+    const hpSetSatelliteAction = this.homey.flow.getActionCard('heatpilot_set_satellite_active');
+    hpSetSatelliteAction.registerArgumentAutocompleteListener(
+      'device',
+      async (query: string) => {
+        const q = String(query || '').trim().toLowerCase();
+        return this.getVirtualThermostatDevices()
+          .filter((d) => d.getHeatPilotConfig().role === 'satellite')
+          .map((d) => ({
+            id: d.getThermostatId(),
+            name: d.getName(),
+          }))
+          .filter((item) => !q || item.name.toLowerCase().includes(q));
+      },
+    );
+    hpSetSatelliteAction.registerRunListener(
+      async (args: { device?: { id?: string }; active?: string | boolean }) => {
+        const targetId = args.device?.id;
+        if (!targetId) {
+          throw new Error('Missing satellite thermostat argument.');
+        }
+        const active = args.active === true || args.active === 'true';
+        await this.updateThermostatHeatPilotConfig(targetId, { satelliteActive: active });
+      },
+    );
   }
 
   private getVirtualThermostatDevices(): VirtualThermostatDeviceContract[] {

@@ -47,9 +47,13 @@ vi.mock('homey', () => {
       this._settings = { ...this._settings, ...settings };
     }
     public hasCapability(cap: string) { return cap in this._capabilities; }
+    public async addCapability(cap: string) { this._capabilities[cap] = null; }
     public getCapabilityValue(cap: string) { return this._capabilities[cap] ?? null; }
     public async setCapabilityValue(cap: string, value: any) { this._capabilities[cap] = value; }
     public async setCapabilityOptions(cap: string, opts: any) { this._capabilityOptions[cap] = opts; }
+    public async setSettings(settings: Record<string, any>) {
+      this._settings = { ...this._settings, ...settings };
+    }
     public registerCapabilityListener(cap: string, fn: (value: any) => Promise<void> | void) {
       this._capabilityListeners[cap] = fn;
     }
@@ -349,6 +353,47 @@ describe('VirtualThermostatDevice fixes', () => {
     expect(subscribedTargetTempDevices).toEqual(['fan-onoff-only']);
     expect(subscribedTargetTempDevices).not.toContain('heater-1');
   });
+
+  it('auto-adds heatpilot_mode & heatpilot_reason onInit, rejects duplicate reference role, and ignores cooling AC in Winter two-way sync', async () => {
+    const subscribedTargetTempDevices: string[] = [];
+    const subscribeMock = vi.fn(async (deviceId: string, cap: string) => {
+      if (cap === 'target_temperature') subscribedTargetTempDevices.push(deviceId);
+      return null;
+    });
+
+    const { device, app } = createDeviceHarness({ seasonMode: 'heat', subscribeMock });
+    (app as any).hasOtherReferenceThermostat = vi.fn(() => true);
+    (app as any).notifyDualDevicesRemoved = vi.fn(async () => undefined);
+    (app as any).notifyHeatPilotStateChanged = vi.fn();
+
+    await device.setStoreValue('bindings', {
+      heatingDeviceIds: ['eneco-living'],
+      coolingDeviceIds: ['ac-living'],
+      sensorDeviceIds: [],
+    });
+
+    await device.onInit();
+
+    // Auto-added HeatPilot capabilities
+    expect(device.hasCapability('heatpilot_mode')).toBe(true);
+    expect(device.hasCapability('heatpilot_reason')).toBe(true);
+    expect(device.getCapabilityValue('heatpilot_mode')).toBe('DISABLED');
+
+    // In Winter mode, cooling AC must NEVER be subscribed for target_temperature two-way sync
+    expect(subscribedTargetTempDevices).toEqual(['eneco-living']);
+    expect(subscribedTargetTempDevices).not.toContain('ac-living');
+
+    // Duplicate reference role must be rejected in onSettings AND updateHeatPilotConfig
+    await expect(
+      device.onSettings({
+        oldSettings: { minTemperature: 5, maxTemperature: 35, heatpilot_role: 'none' },
+        newSettings: { minTemperature: 5, maxTemperature: 35, heatpilot_role: 'reference' },
+        changedKeys: ['heatpilot_role'],
+      }),
+    ).rejects.toThrow(/reference room/i);
+
+    await expect(device.updateHeatPilotConfig({ role: 'reference' })).rejects.toThrow(/reference room/i);
+  });
 });
 
 describe('SeasonalVirtualThermostatApp & HomeyApiService & API', () => {
@@ -383,11 +428,23 @@ describe('SeasonalVirtualThermostatApp & HomeyApiService & API', () => {
       getCapabilityValue: () => 20,
       updateBindings: vi.fn(async (b: any) => b),
       syncSeasonMode: vi.fn(async (mode: SeasonMode) => { syncHistory.push(mode); }),
+      getHeatPilotConfig: () => ({
+        role: 'none' as const,
+        dualAcDeviceIds: [],
+        fanCapability: '',
+        fanQuietValue: '',
+        satelliteActive: true,
+      }),
+      updateHeatPilotConfig: vi.fn(async (c: any) => c),
+      setHeatPilotStatus: vi.fn(async () => undefined),
     };
 
     const triggerCard = { trigger: vi.fn(async () => undefined) };
     const conditionCard = { registerRunListener: vi.fn() };
-    const actionCard = { registerRunListener: vi.fn() };
+    const actionCard = {
+      registerRunListener: vi.fn(),
+      registerArgumentAutocompleteListener: vi.fn(),
+    };
 
     const app = new SeasonalVirtualThermostatApp();
     app.homey = {
@@ -406,12 +463,16 @@ describe('SeasonalVirtualThermostatApp & HomeyApiService & API', () => {
           getDevices: () => (id === 'virtual-thermostat' ? [fakeVt] : []),
         }),
       },
+      setTimeout: (fn: (...args: any[]) => void, ms: number) => setTimeout(fn, ms),
+      clearTimeout: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
+      setInterval: (fn: (...args: any[]) => void, ms: number) => setInterval(fn, ms),
+      clearInterval: (id: ReturnType<typeof setInterval>) => clearInterval(id),
       __: (key: string) => key,
     };
 
     await app.onInit();
-    expect(conditionCard.registerRunListener).toHaveBeenCalledTimes(1);
-    expect(actionCard.registerRunListener).toHaveBeenCalledTimes(1);
+    expect(conditionCard.registerRunListener).toHaveBeenCalledTimes(2);
+    expect(actionCard.registerRunListener).toHaveBeenCalledTimes(3);
 
     // Make turnOffCoolingDevices slow to test concurrency serialization
     vi.spyOn(app.controller, 'turnOffCoolingDevices').mockImplementationOnce(

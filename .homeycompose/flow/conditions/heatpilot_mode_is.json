@@ -1,0 +1,65 @@
+{
+  "id": "heatpilot_mode_is",
+  "title": {
+    "en": "HeatPilot mode !{{is|is not}} [[mode]]",
+    "nl": "HeatPilot-modus !{{is|is niet}} [[mode]]"
+  },
+  "titleFormatted": {
+    "en": "HeatPilot mode !{{is|is not}} [[mode]]",
+    "nl": "HeatPilot-modus !{{is|is niet}} [[mode]]"
+  },
+  "args": [
+    {
+      "name": "mode",
+      "type": "dropdown",
+      "title": {
+        "en": "Mode",
+        "nl": "Modus"
+      },
+      "values": [
+        {
+          "id": "DUAL",
+          "label": {
+            "en": "DUAL",
+            "nl": "DUAL"
+          }
+        },
+        {
+          "id": "OFF",
+          "label": {
+            "en": "OFF",
+            "nl": "OFF"
+          }
+        },
+        {
+          "id": "SHADOW_DUAL",
+          "label": {
+            "en": "SHADOW_DUAL",
+            "nl": "SHADOW_DUAL"
+          }
+        },
+        {
+          "id": "SHADOW_OFF",
+          "label": {
+            "en": "SHADOW_OFF",
+            "nl": "SHADOW_OFF"
+          }
+        },
+        {
+          "id": "ERROR",
+          "label": {
+            "en": "ERROR",
+            "nl": "ERROR"
+          }
+        },
+        {
+          "id": "DISABLED",
+          "label": {
+            "en": "DISABLED",
+            "nl": "DISABLED"
+          }
+        }
+      ]
+    }
+  ]
+}

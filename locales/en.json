@@ -62,5 +62,59 @@
     "chipCool": "Cool",
     "chipSensor": "Sensor",
     "chipNone": "none"
+  },
+  "heatpilot": {
+    "title": "HeatPilot (DUAL Auxiliary Heating)",
+    "subtitle": "Connect to a local HeatPilot-lite API to use selected cooling ACs as quiet auxiliary heating in Winter mode while leaving district heating untouched.",
+    "enabledLabel": "Enable HeatPilot DUAL integration",
+    "urlLabel": "HeatPilot Base URL",
+    "apiKeyLabel": "API Key (X-API-Key)",
+    "pollIntervalLabel": "Poll Interval (minutes, 5–60)",
+    "homeStateLabel": "Home State",
+    "homeStates": {
+      "wakker": "Awake (wakker)",
+      "slapen": "Sleeping (slapen)",
+      "afwezig": "Away (afwezig)",
+      "vakantie": "Vacation (vakantie)"
+    },
+    "saveSettings": "Save HeatPilot Settings",
+    "saving": "Saving...",
+    "saved": "HeatPilot settings saved.",
+    "testConnection": "Test Connection",
+    "testing": "Testing...",
+    "testOk": "Connected to HeatPilot",
+    "testShadowYes": "Shadow Mode (dry_run): YES",
+    "testShadowNo": "Shadow Mode (dry_run): NO (live)",
+    "testStale": "Stale data",
+    "testFresh": "Data fresh",
+    "testFailed": "Connection failed",
+    "statusTitle": "Live Status",
+    "statusMode": "Mode",
+    "statusReason": "Reason",
+    "statusBlockingRoom": "Blocking room",
+    "statusDryRun": "Shadow Mode (dry_run)",
+    "statusHomeState": "Home state",
+    "statusLastSuccess": "Last successful evaluation",
+    "statusNone": "—",
+    "yes": "Yes",
+    "no": "No",
+    "editHeatPilot": "HeatPilot",
+    "roleLabel": "HeatPilot Role",
+    "roles": {
+      "none": "None",
+      "reference": "Reference room",
+      "satellite": "Satellite room"
+    },
+    "dualAcLabel": "DUAL Auxiliary Heating AC(s) (from linked Cooling devices)",
+    "noCoolingDevices": "No Cooling devices linked to this thermostat yet. Link a Cooling AC via Edit Devices first.",
+    "noHeatModeWarning": "Warning: this device does not advertise thermostat_mode \"heat\". Avoid selecting fans or cooling-only devices for Winter DUAL heating.",
+    "fanCapLabel": "Optional Fan Capability (e.g. fan_mode)",
+    "fanQuietLabel": "Optional Quiet Fan Value (e.g. quiet)",
+    "satelliteActiveLabel": "Satellite room active (counts in HeatPilot guard)",
+    "errors": {
+      "duplicateReference": "Another virtual thermostat is already configured as the HeatPilot reference room. Only one reference room is allowed.",
+      "missingReferenceReading": "Reference room temperature or target temperature is missing.",
+      "unreachable": "HeatPilot unreachable"
+    }
   }
 }
