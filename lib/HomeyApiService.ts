@@ -4,6 +4,7 @@ import {
   CapabilityDescriptor,
   ClimateDeviceInfo,
   DeviceGateway,
+  HomeyUserPresence,
   Logger,
 } from './types';
 import { isClimateRelevantDevice, isOwnAppDevice } from './ThermostatController';
@@ -34,6 +35,14 @@ interface RawHomeyApiDevice {
 interface RawHomeyZone {
   id: string;
   name: string;
+}
+
+interface RawHomeyUser {
+  id: string;
+  name?: string | null;
+  enabled?: boolean;
+  present?: boolean | null;
+  asleep?: boolean | null;
 }
 
 /**
@@ -195,6 +204,57 @@ export class HomeyApiService implements DeviceGateway {
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error(`[HomeyApiService] Could not fetch device ${deviceId}: ${message}`);
+      return null;
+    }
+  }
+
+  public async getUsersPresence(): Promise<HomeyUserPresence[]> {
+    await this.ensureInitialized();
+    if (!this.api?.users || typeof this.api.users.getUsers !== 'function') {
+      return [];
+    }
+    const rawUsers = (await this.api.users.getUsers()) as Record<string, RawHomeyUser>;
+    return Object.values(rawUsers || {})
+      .filter((u): u is RawHomeyUser => Boolean(u && u.id))
+      .map((u) => ({
+        id: u.id,
+        name: u.name || u.id,
+        enabled: u.enabled !== false,
+        present: typeof u.present === 'boolean' ? u.present : null,
+        asleep: typeof u.asleep === 'boolean' ? u.asleep : null,
+      }));
+  }
+
+  public async subscribeToUserPresence(
+    onChange: () => void,
+  ): Promise<CapabilitySubscriptionHandle | null> {
+    await this.ensureInitialized();
+    const usersMgr = this.api?.users;
+    if (!usersMgr || typeof usersMgr.on !== 'function') {
+      return null;
+    }
+    try {
+      if (typeof usersMgr.connect === 'function') {
+        await usersMgr.connect();
+      }
+      const listener = () => onChange();
+      usersMgr.on('user.update', listener);
+      return {
+        destroy: () => {
+          try {
+            if (typeof usersMgr.off === 'function') {
+              usersMgr.off('user.update', listener);
+            } else if (typeof usersMgr.removeListener === 'function') {
+              usersMgr.removeListener('user.update', listener);
+            }
+          } catch (err) {
+            this.logger.error('[HomeyApiService] Error removing user.update listener:', err);
+          }
+        },
+      };
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.error(`[HomeyApiService] Failed to subscribe to user presence updates: ${message}`);
       return null;
     }
   }

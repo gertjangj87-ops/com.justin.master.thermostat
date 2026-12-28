@@ -25,6 +25,13 @@
           }
         },
         {
+          "id": "AC_ONLY",
+          "label": {
+            "en": "AC_ONLY",
+            "nl": "AC_ONLY"
+          }
+        },
+        {
           "id": "OFF",
           "label": {
             "en": "OFF",
@@ -36,6 +43,13 @@
           "label": {
             "en": "SHADOW_DUAL",
             "nl": "SHADOW_DUAL"
+          }
+        },
+        {
+          "id": "SHADOW_AC_ONLY",
+          "label": {
+            "en": "SHADOW_AC_ONLY",
+            "nl": "SHADOW_AC_ONLY"
           }
         },
         {

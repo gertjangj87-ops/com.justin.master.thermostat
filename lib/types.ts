@@ -2,14 +2,26 @@ export type SeasonMode = 'heat' | 'cool';
 
 export type HeatPilotRole = 'none' | 'reference' | 'satellite';
 
-export type HeatPilotHomeState = 'wakker' | 'slapen' | 'afwezig' | 'vakantie';
+export type HeatPilotHomeState =
+  | 'awake'
+  | 'asleep'
+  | 'away'
+  | 'vacation'
+  | 'wakker'
+  | 'slapen'
+  | 'afwezig'
+  | 'vakantie';
+
+export type HeatPilotHomeStateSource = 'auto' | 'manual';
 
 export type HeatPilotMode =
   | 'DISABLED'
   | 'OFF'
   | 'DUAL'
+  | 'AC_ONLY'
   | 'SHADOW_OFF'
   | 'SHADOW_DUAL'
+  | 'SHADOW_AC_ONLY'
   | 'ERROR';
 
 export type HeatPilotOverrideMode = 'DUAL' | 'OFF' | 'AUTO';
@@ -20,7 +32,16 @@ export interface HeatPilotSettings {
   apiKey: string;
   timeoutMs: number;
   pollIntervalMin: number;
+  homeStateSource: HeatPilotHomeStateSource;
   homeState: HeatPilotHomeState;
+}
+
+export interface HomeyUserPresence {
+  id: string;
+  name: string;
+  enabled: boolean;
+  present: boolean | null;
+  asleep: boolean | null;
 }
 
 export interface HeatPilotThermostatConfig {
@@ -51,7 +72,20 @@ export interface HeatPilotEvaluateRequest {
     temp_c: number | null;
     target_c: number | null;
     active: boolean;
+    has_ac: boolean;
   }>;
+}
+
+export interface HeatPilotSatelliteDecision {
+  name: string;
+  mode: 'AC_ONLY' | 'OFF';
+  raw_mode?: string;
+  dwell_held?: boolean;
+  reason_code?: string;
+  reason: string;
+  ac_enabled: boolean;
+  ac_target_c: number | null;
+  ac_fan_mode?: string | null;
 }
 
 export interface HeatPilotEvaluateResponse {
@@ -67,6 +101,7 @@ export interface HeatPilotEvaluateResponse {
   ac_target_offset_c?: number;
   ac_fan_mode?: string | null;
   blocking_room: string | null;
+  satellite_decisions: HeatPilotSatelliteDecision[];
   economics?: Record<string, unknown>;
   stale?: {
     venuspilot?: boolean;
@@ -80,6 +115,7 @@ export interface HeatPilotStatusSnapshot {
   reasonCode: string | null;
   dryRun: boolean | null;
   blockingRoom: string | null;
+  homeStateSource: HeatPilotHomeStateSource;
   homeState: HeatPilotHomeState;
   lastSuccessAt: string | null;
   lastError: string | null;

@@ -8,8 +8,10 @@ import {
   supportsHeatThermostatMode,
 } from '../lib/HeatPilotClient';
 import {
+  deriveHomeStateFromUsers,
   HeatPilotCoordinator,
   HeatPilotModeChangedTokens,
+  normalizeHomeState,
   SETTING_HEATPILOT_ACTIVE_DUAL_IDS,
   SETTING_HEATPILOT_DUAL_ACTIVE,
   SETTING_HEATPILOT_ENABLED,
@@ -20,6 +22,7 @@ import {
   HeatPilotEvaluateResponse,
   HeatPilotMode,
   HeatPilotThermostatConfig,
+  HomeyUserPresence,
   SeasonMode,
   ThermostatBindings,
 } from '../lib/types';
@@ -118,6 +121,7 @@ function makeDualResponse(overrides: Partial<HeatPilotEvaluateResponse> = {}): H
     ac_enabled: true,
     ac_target_c: 19.4,
     blocking_room: null,
+    satellite_decisions: [],
     ...overrides,
   };
 }
@@ -129,6 +133,7 @@ function createHarness(opts: {
   thermostats?: VirtualThermostatDeviceContract[];
   evaluateMock?: ReturnType<typeof vi.fn>;
   checkHealthMock?: ReturnType<typeof vi.fn>;
+  users?: HomeyUserPresence[];
   nowMs?: number;
 } = {}) {
   const store = new Map<string, unknown>(Object.entries(opts.initialSettings ?? {}));
@@ -162,6 +167,11 @@ function createHarness(opts: {
     setOverride: setOverrideMock,
   };
 
+  const usersList = opts.users ?? [
+    { id: 'u1', name: 'Alice', enabled: true, present: true, asleep: false },
+  ];
+  let userUpdateCallback: (() => void) | null = null;
+
   const coordinator = new HeatPilotCoordinator({
     settings: {
       get: (k) => store.get(k),
@@ -179,6 +189,11 @@ function createHarness(opts: {
     },
     getSeasonMode: () => seasonMode,
     getThermostats: () => opts.thermostats ?? [],
+    getUsersPresence: async () => usersList,
+    subscribeToUserPresence: async (cb) => {
+      userUpdateCallback = cb;
+      return { destroy: () => { userUpdateCallback = null; } };
+    },
     onModeChanged: async (tokens) => { modeTriggers.push(tokens); },
     translate: (_k, fallback) => fallback,
     debounceMs: 0,
@@ -196,6 +211,7 @@ function createHarness(opts: {
     modeTriggers,
     setSeason: (m: SeasonMode) => { seasonMode = m; },
     advanceNow: (ms: number) => { currentNow += ms; },
+    triggerUserUpdate: () => { userUpdateCallback?.(); },
   };
 }
 
@@ -341,14 +357,14 @@ describe('HeatPilotCoordinator', () => {
 
     await coordinator.evaluateNow();
 
-    // Verify request payload includes reference + satellite
+    // Verify request payload includes reference + satellite (with auto home_state 'awake' and has_ac=false)
     expect(evaluateMock).toHaveBeenCalledWith(
       'http://192.168.1.62:8090',
       '',
       {
-        home_state: 'wakker',
+        home_state: 'awake',
         reference_room: { name: 'Living Room', temp_c: 19.6, target_c: 20.5 },
-        satellite_rooms: [{ name: 'Office 1', temp_c: 19.8, target_c: 20.0, active: true }],
+        satellite_rooms: [{ name: 'Office 1', temp_c: 19.8, target_c: 20.0, active: true, has_ac: false }],
       },
       5000,
     );
@@ -557,6 +573,186 @@ describe('HeatPilotCoordinator', () => {
     await coordinator.setOverride('OFF', 120);
     expect(setOverrideMock).toHaveBeenCalledWith('http://192.168.1.62:8090', '', 'OFF', 120, 3000);
     expect(evaluateMock).toHaveBeenCalledTimes(1);
+    coordinator.destroy();
+  });
+
+  it('derives home_state automatically from Homey user presence & sleep states and supports manual override / auto reset', async () => {
+    expect(deriveHomeStateFromUsers([
+      { id: '1', name: 'A', enabled: true, present: false, asleep: false },
+      { id: '2', name: 'B', enabled: true, present: false, asleep: true },
+    ])).toBe('away');
+
+    expect(deriveHomeStateFromUsers([
+      { id: '1', name: 'A', enabled: true, present: true, asleep: true },
+      { id: '2', name: 'B', enabled: true, present: false, asleep: false },
+    ])).toBe('asleep');
+
+    expect(deriveHomeStateFromUsers([
+      { id: '1', name: 'A', enabled: true, present: true, asleep: true },
+      { id: '2', name: 'B', enabled: true, present: true, asleep: false },
+    ])).toBe('awake');
+
+    expect(normalizeHomeState('wakker')).toBe('awake');
+    expect(normalizeHomeState('slapen')).toBe('asleep');
+    expect(normalizeHomeState('afwezig')).toBe('away');
+    expect(normalizeHomeState('vakantie')).toBe('vacation');
+
+    const ref = makeFakeThermostat({
+      id: 'vt-living',
+      name: 'Living Room',
+      temp: 19.5,
+      target: 20.5,
+      bindings: { coolingDeviceIds: ['ac-living'] },
+      hp: { role: 'reference', dualAcDeviceIds: ['ac-living'] },
+    });
+    const users: HomeyUserPresence[] = [
+      { id: 'u1', name: 'A', enabled: true, present: true, asleep: true },
+    ];
+    const evaluateMock = vi.fn<HeatPilotHttpClient['evaluate']>(async () => makeDualResponse({ mode: 'OFF', ac_enabled: false }));
+    const { coordinator } = createHarness({
+      initialSettings: { [SETTING_HEATPILOT_ENABLED]: true },
+      thermostats: [ref],
+      users,
+      evaluateMock,
+    });
+
+    await coordinator.evaluateNow();
+    expect(evaluateMock.mock.calls[0][2].home_state).toBe('asleep');
+
+    // Manual override to vacation
+    await coordinator.setHomeState('vacation');
+    await coordinator.evaluateNow();
+    expect(evaluateMock.mock.calls.at(-1)![2].home_state).toBe('vacation');
+
+    // Switch back to auto -> resumes Homey presence ('asleep')
+    await coordinator.setHomeState('auto');
+    await coordinator.evaluateNow();
+    expect(evaluateMock.mock.calls.at(-1)![2].home_state).toBe('asleep');
+    coordinator.destroy();
+  });
+
+  it('handles AC-equipped satellite rooms (has_ac=true, AC_ONLY): heats AC to full target, lowers radiator to 15°C, and restores on OFF/watchdog', async () => {
+    const acLiving = makeDevice({ id: 'ac-living' });
+    const acOffice2 = makeDevice({
+      id: 'ac-office2',
+      capabilitiesObj: {
+        onoff: { value: false },
+        target_temperature: { min: 18, max: 30, step: 1, value: 19 },
+        thermostat_mode: { value: 'cool', values: [{ id: 'cool' }, { id: 'heat' }, { id: 'off' }] },
+      },
+    });
+    const trvOffice2 = makeDevice({
+      id: 'trv-office2',
+      class: 'thermostat',
+      capabilities: ['target_temperature', 'measure_temperature'],
+      capabilitiesObj: {
+        target_temperature: { min: 5, max: 30, step: 0.5, value: 20.5 },
+      },
+      supportsHeatMode: false,
+    });
+
+    const ref = makeFakeThermostat({
+      id: 'vt-living',
+      name: 'Living Room',
+      temp: 19.6,
+      target: 20.5,
+      bindings: { heatingDeviceIds: ['eneco-1'], coolingDeviceIds: ['ac-living'] },
+      hp: { role: 'reference', dualAcDeviceIds: ['ac-living'] },
+    });
+    const satGuard = makeFakeThermostat({
+      id: 'vt-office1',
+      name: 'Office 1',
+      temp: 19.8,
+      target: 20.0,
+      bindings: { heatingDeviceIds: ['trv-office1'] },
+      hp: { role: 'satellite', satelliteActive: true },
+    });
+    const satAc = makeFakeThermostat({
+      id: 'vt-office2',
+      name: 'Office 2',
+      temp: 18.5,
+      target: 20.5,
+      bindings: { heatingDeviceIds: ['trv-office2'], coolingDeviceIds: ['ac-office2'] },
+      hp: {
+        role: 'satellite',
+        satelliteActive: true,
+        dualAcDeviceIds: ['ac-office2'],
+        fanCapability: 'fan_mode',
+        fanQuietValue: 'quiet',
+      },
+    });
+
+    const evaluateMock = vi.fn<HeatPilotHttpClient['evaluate']>(async () => makeDualResponse({
+      dry_run: false,
+      mode: 'DUAL',
+      ac_target_c: 19.5,
+      satellite_decisions: [
+        {
+          name: 'Office 2',
+          mode: 'AC_ONLY',
+          reason_code: 'ac_only_economical',
+          reason: 'AC is 78% cheaper than district heating; room below target',
+          ac_enabled: true,
+          ac_target_c: 20.5,
+          ac_fan_mode: 'quiet',
+        },
+      ],
+    }));
+
+    const { coordinator, calls } = createHarness({
+      initialSettings: { [SETTING_HEATPILOT_ENABLED]: true },
+      devices: [acLiving, acOffice2, trvOffice2],
+      thermostats: [ref, satGuard, satAc],
+      evaluateMock,
+    });
+
+    await coordinator.evaluateNow();
+
+    // Payload sends has_ac=false for Office 1 and has_ac=true for Office 2
+    expect(evaluateMock.mock.calls[0][2].satellite_rooms).toEqual([
+      { name: 'Office 1', temp_c: 19.8, target_c: 20.0, active: true, has_ac: false },
+      { name: 'Office 2', temp_c: 18.5, target_c: 20.5, active: true, has_ac: true },
+    ]);
+
+    // Office 2 AC heated to clamped 20.5 -> 21 (step 1), radiator lowered to 15°C
+    expect(calls.filter((c) => c.deviceId === 'ac-office2')).toEqual([
+      { deviceId: 'ac-office2', capabilityId: 'thermostat_mode', value: 'heat' },
+      { deviceId: 'ac-office2', capabilityId: 'target_temperature', value: 21 },
+      { deviceId: 'ac-office2', capabilityId: 'fan_mode', value: 'quiet' },
+      { deviceId: 'ac-office2', capabilityId: 'onoff', value: true },
+    ]);
+    expect(calls.filter((c) => c.deviceId === 'trv-office2')).toEqual([
+      { deviceId: 'trv-office2', capabilityId: 'target_temperature', value: 15 },
+    ]);
+    expect(satAc.getMode()).toBe('AC_ONLY');
+    expect(satGuard.getMode()).toBe('DISABLED');
+
+    // Now Office 2 switches to OFF -> AC turns off and radiator restores to 20.5°C
+    calls.length = 0;
+    evaluateMock.mockResolvedValueOnce(makeDualResponse({
+      dry_run: false,
+      mode: 'DUAL',
+      ac_target_c: 19.5,
+      satellite_decisions: [
+        {
+          name: 'Office 2',
+          mode: 'OFF',
+          reason_code: 'not_economical',
+          reason: 'District heating cheaper',
+          ac_enabled: false,
+          ac_target_c: null,
+        },
+      ],
+    }));
+
+    await coordinator.evaluateNow();
+    expect(calls.filter((c) => c.deviceId === 'ac-office2')).toEqual([
+      { deviceId: 'ac-office2', capabilityId: 'onoff', value: false },
+    ]);
+    expect(calls.filter((c) => c.deviceId === 'trv-office2')).toEqual([
+      { deviceId: 'trv-office2', capabilityId: 'target_temperature', value: 20.5 },
+    ]);
+    expect(satAc.getMode()).toBe('OFF');
     coordinator.destroy();
   });
 });

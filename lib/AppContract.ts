@@ -44,7 +44,7 @@ export interface SeasonalThermostatAppContract {
   ): Promise<ThermostatBindings>;
   getHeatPilotSettings(): HeatPilotSettings;
   updateHeatPilotSettings(partial: Partial<HeatPilotSettings>): Promise<HeatPilotSettings>;
-  setHeatPilotHomeState(state: HeatPilotHomeState): Promise<HeatPilotHomeState>;
+  setHeatPilotHomeState(state: HeatPilotHomeState | 'auto'): Promise<HeatPilotHomeState>;
   setHeatPilotOverride(mode: HeatPilotOverrideMode, durationMinutes?: number): Promise<void>;
   testHeatPilotConnection(urlOverride?: string): Promise<HeatPilotHealthResponse>;
   updateThermostatHeatPilotConfig(

@@ -7,6 +7,7 @@ import {
   normalizeHeatPilotUrl,
   supportsHeatThermostatMode,
 } from './HeatPilotClient';
+import { CapabilitySubscriptionHandle } from './HomeyApiService';
 import { clampTargetTemperature, sanitizeDeviceIds } from './ThermostatController';
 import {
   DeviceGateway,
@@ -14,10 +15,13 @@ import {
   HeatPilotEvaluateResponse,
   HeatPilotHealthResponse,
   HeatPilotHomeState,
+  HeatPilotHomeStateSource,
   HeatPilotMode,
   HeatPilotOverrideMode,
+  HeatPilotSatelliteDecision,
   HeatPilotSettings,
   HeatPilotStatusSnapshot,
+  HomeyUserPresence,
   Logger,
   SeasonMode,
 } from './types';
@@ -27,16 +31,68 @@ export const SETTING_HEATPILOT_URL = 'heatpilot_url';
 export const SETTING_HEATPILOT_API_KEY = 'heatpilot_api_key';
 export const SETTING_HEATPILOT_TIMEOUT_MS = 'heatpilot_timeout_ms';
 export const SETTING_HEATPILOT_POLL_INTERVAL_MIN = 'heatpilot_poll_interval_min';
+export const SETTING_HEATPILOT_HOME_STATE_SOURCE = 'heatpilot_home_state_source';
 export const SETTING_HEATPILOT_HOME_STATE = 'heatpilot_home_state';
 export const SETTING_HEATPILOT_DUAL_ACTIVE = 'heatpilot_dual_active';
 export const SETTING_HEATPILOT_ACTIVE_DUAL_IDS = 'heatpilot_active_dual_device_ids';
+export const SETTING_HEATPILOT_ACTIVE_AC_MAP = 'heatpilot_active_ac_by_thermostat';
+export const SETTING_HEATPILOT_LOWERED_RADIATORS = 'heatpilot_lowered_radiators';
+
+export const SATELLITE_RADIATOR_SETBACK_C = 15.0;
+
+const LEGACY_HOME_STATE_MAP: Record<string, 'awake' | 'asleep' | 'away' | 'vacation'> = {
+  awake: 'awake',
+  asleep: 'asleep',
+  away: 'away',
+  vacation: 'vacation',
+  wakker: 'awake',
+  slapen: 'asleep',
+  afwezig: 'away',
+  vakantie: 'vacation',
+  home: 'awake',
+};
 
 export const VALID_HOME_STATES: ReadonlySet<HeatPilotHomeState> = new Set([
+  'awake',
+  'asleep',
+  'away',
+  'vacation',
   'wakker',
   'slapen',
   'afwezig',
   'vakantie',
 ]);
+
+export function normalizeHomeState(raw: unknown): 'awake' | 'asleep' | 'away' | 'vacation' {
+  if (typeof raw === 'string') {
+    const mapped = LEGACY_HOME_STATE_MAP[raw.trim().toLowerCase()];
+    if (mapped) return mapped;
+  }
+  return 'awake';
+}
+
+/**
+ * Derive HeatPilot `home_state` automatically from Homey's built-in user presence & sleep state:
+ * - No enabled user present -> `'away'`
+ * - All present users asleep -> `'asleep'`
+ * - At least one present user awake (or no user presence data available) -> `'awake'`
+ */
+export function deriveHomeStateFromUsers(
+  users: HomeyUserPresence[],
+): 'awake' | 'asleep' | 'away' {
+  const activeUsers = users.filter((u) => u.enabled !== false && u.present !== null);
+  if (activeUsers.length === 0) {
+    return 'awake';
+  }
+  const presentUsers = activeUsers.filter((u) => u.present === true);
+  if (presentUsers.length === 0) {
+    return 'away';
+  }
+  if (presentUsers.every((u) => u.asleep === true)) {
+    return 'asleep';
+  }
+  return 'awake';
+}
 
 export const DEFAULT_POLL_INTERVAL_MIN = 15;
 export const DEFAULT_DEBOUNCE_MS = 6000;
@@ -77,6 +133,8 @@ export interface HeatPilotCoordinatorDeps {
   timers: TimerAdapter;
   getSeasonMode: () => SeasonMode;
   getThermostats: () => VirtualThermostatDeviceContract[];
+  getUsersPresence?: () => Promise<HomeyUserPresence[]>;
+  subscribeToUserPresence?: (onChange: () => void) => Promise<CapabilitySubscriptionHandle | null>;
   onModeChanged: (tokens: HeatPilotModeChangedTokens) => Promise<void>;
   translate: (key: string, fallback: string) => string;
   debounceMs?: number;
@@ -90,6 +148,7 @@ export class HeatPilotCoordinator {
 
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private userPresenceHandle: CapabilitySubscriptionHandle | null = null;
   private evaluating = false;
   private pendingEvaluate = false;
   private activeEvaluationPromise: Promise<void> | null = null;
@@ -101,6 +160,7 @@ export class HeatPilotCoordinator {
   private lastReason = '';
   private lastDecision: HeatPilotEvaluateResponse | null = null;
   private lastError: string | null = null;
+  private lastResolvedHomeState: 'awake' | 'asleep' | 'away' | 'vacation' = 'awake';
   private readonly lastAppliedAcState = new Map<string, AppliedAcState>();
 
   constructor(deps: HeatPilotCoordinatorDeps) {
@@ -115,6 +175,7 @@ export class HeatPilotCoordinator {
     const rawApiKey = this.deps.settings.get(SETTING_HEATPILOT_API_KEY);
     const rawTimeout = this.deps.settings.get(SETTING_HEATPILOT_TIMEOUT_MS);
     const rawInterval = this.deps.settings.get(SETTING_HEATPILOT_POLL_INTERVAL_MIN);
+    const rawSource = this.deps.settings.get(SETTING_HEATPILOT_HOME_STATE_SOURCE);
     const rawHomeState = this.deps.settings.get(SETTING_HEATPILOT_HOME_STATE);
 
     const parsedTimeout = typeof rawTimeout === 'number'
@@ -131,10 +192,8 @@ export class HeatPilotCoordinator {
       ? Math.max(5, Math.min(60, Math.round(parsedInterval)))
       : DEFAULT_POLL_INTERVAL_MIN;
 
-    const homeState: HeatPilotHomeState =
-      typeof rawHomeState === 'string' && VALID_HOME_STATES.has(rawHomeState as HeatPilotHomeState)
-        ? (rawHomeState as HeatPilotHomeState)
-        : 'wakker';
+    const homeStateSource: HeatPilotHomeStateSource = rawSource === 'manual' ? 'manual' : 'auto';
+    const homeState = normalizeHomeState(rawHomeState);
 
     return {
       enabled: rawEnabled === true,
@@ -142,6 +201,7 @@ export class HeatPilotCoordinator {
       apiKey: typeof rawApiKey === 'string' ? rawApiKey : '',
       timeoutMs,
       pollIntervalMin,
+      homeStateSource,
       homeState,
     };
   }
@@ -176,43 +236,70 @@ export class HeatPilotCoordinator {
       }
       this.deps.settings.set(SETTING_HEATPILOT_POLL_INTERVAL_MIN, Math.round(num));
     }
+    if (partial.homeStateSource !== undefined) {
+      if (partial.homeStateSource !== 'auto' && partial.homeStateSource !== 'manual') {
+        throw new Error(`Invalid HeatPilot home state source: ${String(partial.homeStateSource)}`);
+      }
+      this.deps.settings.set(SETTING_HEATPILOT_HOME_STATE_SOURCE, partial.homeStateSource);
+    }
     if (partial.homeState !== undefined) {
       if (!VALID_HOME_STATES.has(partial.homeState)) {
         throw new Error(`Invalid HeatPilot home state: ${String(partial.homeState)}`);
       }
-      this.deps.settings.set(SETTING_HEATPILOT_HOME_STATE, partial.homeState);
+      this.deps.settings.set(SETTING_HEATPILOT_HOME_STATE, normalizeHomeState(partial.homeState));
     }
 
     const next = this.getSettings();
 
-    // If disabled, immediately turn off any HeatPilot-activated DUAL ACs and stop timers
+    // If disabled, immediately turn off any HeatPilot-activated ACs, restore radiators, and stop timers
     if (prev.enabled && !next.enabled) {
       this.stopTimers();
-      await this.turnOffActiveDualDevices();
+      this.stopUserPresenceSubscription();
+      await this.turnOffAllActiveDevicesAndRestoreRadiators();
       await this.applyModeToAllThermostats('DISABLED', '', false, null);
       return next;
     }
 
     if (next.enabled && this.deps.getSeasonMode() === 'heat') {
       this.restartPollTimer(next.pollIntervalMin);
+      if (next.homeStateSource === 'auto') {
+        void this.ensureUserPresenceSubscription();
+      } else {
+        this.stopUserPresenceSubscription();
+      }
       this.scheduleEvaluation();
     } else {
       this.stopTimers();
+      this.stopUserPresenceSubscription();
       await this.applyModeToAllThermostats('DISABLED', '', false, null);
     }
 
     return next;
   }
 
-  public async setHomeState(state: HeatPilotHomeState): Promise<HeatPilotHomeState> {
+  public async setHomeState(state: HeatPilotHomeState | 'auto'): Promise<HeatPilotHomeState> {
+    if (state === 'auto') {
+      this.deps.settings.set(SETTING_HEATPILOT_HOME_STATE_SOURCE, 'auto');
+      if (this.getSettings().enabled && this.deps.getSeasonMode() === 'heat') {
+        void this.ensureUserPresenceSubscription();
+        this.scheduleEvaluation();
+      }
+      return this.resolveEffectiveHomeState(this.getSettings());
+    }
+
     if (!VALID_HOME_STATES.has(state)) {
       throw new Error(`Invalid HeatPilot home state: ${String(state)}`);
     }
-    this.deps.settings.set(SETTING_HEATPILOT_HOME_STATE, state);
+    const normalized = normalizeHomeState(state);
+    this.deps.settings.set(SETTING_HEATPILOT_HOME_STATE_SOURCE, 'manual');
+    this.deps.settings.set(SETTING_HEATPILOT_HOME_STATE, normalized);
+    this.lastResolvedHomeState = normalized;
+    this.stopUserPresenceSubscription();
+
     if (this.getSettings().enabled && this.deps.getSeasonMode() === 'heat') {
       this.scheduleEvaluation();
     }
-    return state;
+    return normalized;
   }
 
   public async testConnection(urlOverride?: string): Promise<HeatPilotHealthResponse> {
@@ -242,16 +329,19 @@ export class HeatPilotCoordinator {
 
   public getStatusSnapshot(): HeatPilotStatusSnapshot {
     const settings = this.getSettings();
+    const effectiveHomeState =
+      settings.homeStateSource === 'auto' ? this.lastResolvedHomeState : settings.homeState;
     return {
       mode: this.lastMode,
       reason: this.lastReason,
       reasonCode: this.lastDecision?.reason_code ?? null,
       dryRun: this.lastDecision ? this.lastDecision.dry_run : null,
       blockingRoom: this.lastDecision?.blocking_room ?? null,
-      homeState: settings.homeState,
+      homeStateSource: settings.homeStateSource,
+      homeState: effectiveHomeState,
       lastSuccessAt: this.lastSuccessAt !== null ? new Date(this.lastSuccessAt).toISOString() : null,
       lastError: this.lastError,
-      dualActiveByHeatPilot: this.isDualActive(),
+      dualActiveByHeatPilot: this.isAnyAcActive(),
       consecutiveFailures: this.consecutiveFailures,
     };
   }
@@ -265,16 +355,21 @@ export class HeatPilotCoordinator {
     const settings = this.getSettings();
     if (!settings.enabled || this.deps.getSeasonMode() !== 'heat') {
       this.stopTimers();
+      this.stopUserPresenceSubscription();
       return;
     }
 
     this.restartPollTimer(settings.pollIntervalMin);
+    if (settings.homeStateSource === 'auto') {
+      void this.ensureUserPresenceSubscription();
+    }
     this.scheduleEvaluation(this.startupDelayMs);
   }
 
   public destroy(): void {
     this.destroyed = true;
     this.stopTimers();
+    this.stopUserPresenceSubscription();
     this.lastAppliedAcState.clear();
   }
 
@@ -307,10 +402,11 @@ export class HeatPilotCoordinator {
 
   public async onSeasonChanged(nextMode: SeasonMode): Promise<void> {
     if (nextMode === 'cool') {
-      // Winter -> Summer: stop HeatPilot, reset flag without forcing AC off (Summer cooling takes over)
+      // Winter -> Summer: stop HeatPilot, reset flags without forcing AC off (Summer cooling takes over)
       this.stopTimers();
+      this.stopUserPresenceSubscription();
       this.lastAppliedAcState.clear();
-      this.setDualActive(false, []);
+      this.clearAllActiveTracking();
       this.consecutiveFailures = 0;
       this.lastError = null;
       await this.applyModeToAllThermostats('DISABLED', '', false, null);
@@ -319,10 +415,13 @@ export class HeatPilotCoordinator {
 
     // Summer -> Winter: existing safety shutoff already turned off cooling devices
     this.lastAppliedAcState.clear();
-    this.setDualActive(false, []);
+    this.clearAllActiveTracking();
     const settings = this.getSettings();
     if (settings.enabled) {
       this.restartPollTimer(settings.pollIntervalMin);
+      if (settings.homeStateSource === 'auto') {
+        void this.ensureUserPresenceSubscription();
+      }
       this.scheduleEvaluation();
     } else {
       await this.applyModeToAllThermostats('DISABLED', '', false, null);
@@ -330,38 +429,46 @@ export class HeatPilotCoordinator {
   }
 
   /**
-   * Called when a thermostat's HeatPilot role changes away from `reference`
-   * or when a device is removed from `dualAcDeviceIds` / `coolingDeviceIds`.
+   * Called when a thermostat's HeatPilot role changes or when a device is removed
+   * from `dualAcDeviceIds` / `coolingDeviceIds`.
    */
   public async handleDualDevicesRemoved(deviceIds: string[]): Promise<void> {
-    if (!this.isDualActive()) {
-      for (const id of deviceIds) {
+    const cleanIds = sanitizeDeviceIds(deviceIds);
+    if (cleanIds.length === 0) return;
+
+    if (!this.isAnyAcActive()) {
+      for (const id of cleanIds) {
         this.lastAppliedAcState.delete(id);
       }
       return;
     }
 
-    const activeIds = this.getActiveDualDeviceIds();
-    const toTurnOff = sanitizeDeviceIds(deviceIds).filter(
-      (id) => activeIds.length === 0 || activeIds.includes(id),
-    );
-    if (toTurnOff.length === 0) return;
+    const activeMap = this.getActiveAcMap();
+    const flatActive = this.getFlatActiveDeviceIds();
+    const toTurnOff = cleanIds.filter((id) => flatActive.length === 0 || flatActive.includes(id));
 
-    await this.turnOffDevices(toTurnOff);
-
-    const remaining = activeIds.filter((id) => !toTurnOff.includes(id));
-    if (remaining.length === 0) {
-      this.setDualActive(false, []);
-    } else {
-      this.setDualActive(true, remaining);
+    if (toTurnOff.length > 0) {
+      await this.turnOffDevices(toTurnOff);
     }
+
+    // Prune turned-off devices from per-thermostat active map
+    for (const [thermostatId, ids] of Object.entries(activeMap)) {
+      const remaining = ids.filter((id) => !toTurnOff.includes(id));
+      if (remaining.length === 0) {
+        delete activeMap[thermostatId];
+        await this.restoreLoweredRadiatorsForThermostat(thermostatId);
+      } else {
+        activeMap[thermostatId] = remaining;
+      }
+    }
+    this.saveActiveAcMap(activeMap);
   }
 
   public async onThermostatConfigChanged(): Promise<void> {
     const settings = this.getSettings();
     if (!settings.enabled || this.deps.getSeasonMode() !== 'heat') {
-      if (this.isDualActive()) {
-        await this.turnOffActiveDualDevices();
+      if (this.isAnyAcActive()) {
+        await this.turnOffAllActiveDevicesAndRestoreRadiators();
       }
       await this.applyModeToAllThermostats('DISABLED', '', false, null);
       return;
@@ -370,14 +477,18 @@ export class HeatPilotCoordinator {
     const references = this.getReferenceThermostats();
     if (references.length !== 1) {
       this.stopTimers();
-      if (this.isDualActive()) {
-        await this.turnOffActiveDualDevices();
+      this.stopUserPresenceSubscription();
+      if (this.isAnyAcActive()) {
+        await this.turnOffAllActiveDevicesAndRestoreRadiators();
       }
       await this.applyModeToAllThermostats('DISABLED', '', false, null);
       return;
     }
 
     this.restartPollTimer(settings.pollIntervalMin);
+    if (settings.homeStateSource === 'auto') {
+      void this.ensureUserPresenceSubscription();
+    }
     this.scheduleEvaluation();
   }
 
@@ -410,8 +521,9 @@ export class HeatPilotCoordinator {
     const settings = this.getSettings();
     if (!settings.enabled || this.deps.getSeasonMode() !== 'heat') {
       this.stopTimers();
-      if (!settings.enabled && this.isDualActive()) {
-        await this.turnOffActiveDualDevices();
+      this.stopUserPresenceSubscription();
+      if (!settings.enabled && this.isAnyAcActive()) {
+        await this.turnOffAllActiveDevicesAndRestoreRadiators();
       }
       await this.applyModeToAllThermostats('DISABLED', '', false, null);
       return;
@@ -419,8 +531,8 @@ export class HeatPilotCoordinator {
 
     const references = this.getReferenceThermostats();
     if (references.length !== 1) {
-      if (this.isDualActive()) {
-        await this.turnOffActiveDualDevices();
+      if (this.isAnyAcActive()) {
+        await this.turnOffAllActiveDevicesAndRestoreRadiators();
       }
       await this.applyModeToAllThermostats('DISABLED', '', false, null);
       return;
@@ -442,29 +554,35 @@ export class HeatPilotCoordinator {
       );
       this.deps.logger.error(`[HeatPilot] ${missingReason}`);
       this.lastError = missingReason;
-      if (this.isDualActive()) {
-        await this.turnOffActiveDualDevices(reference);
+      if (this.isAnyAcActive()) {
+        await this.turnOffAllActiveDevicesAndRestoreRadiators();
       }
-      await this.applyModeToThermostats(reference, 'ERROR', missingReason, false, null);
+      await this.applyErrorToActiveThermostats(reference, missingReason);
       return;
     }
 
-    const satellites = this.deps.getThermostats()
-      .filter((t) => t.getHeatPilotConfig().role === 'satellite')
-      .map((t) => {
-        const temp = t.getCapabilityValue('measure_temperature');
-        const target = t.getCapabilityValue('target_temperature');
-        const cfg = t.getHeatPilotConfig();
-        return {
-          name: t.getName(),
-          temp_c: typeof temp === 'number' && Number.isFinite(temp) ? temp : null,
-          target_c: typeof target === 'number' && Number.isFinite(target) ? target : null,
-          active: Boolean(cfg.satelliteActive),
-        };
-      });
+    const effectiveHomeState = await this.resolveEffectiveHomeState(settings);
+    const allThermostats = this.deps.getThermostats();
+    const satelliteThermostats = allThermostats.filter(
+      (t) => t.getHeatPilotConfig().role === 'satellite',
+    );
+
+    const satellites = satelliteThermostats.map((t) => {
+      const temp = t.getCapabilityValue('measure_temperature');
+      const target = t.getCapabilityValue('target_temperature');
+      const cfg = t.getHeatPilotConfig();
+      const hasAc = this.getValidDualAcIds(t).length > 0;
+      return {
+        name: t.getName(),
+        temp_c: typeof temp === 'number' && Number.isFinite(temp) ? temp : null,
+        target_c: typeof target === 'number' && Number.isFinite(target) ? target : null,
+        active: Boolean(cfg.satelliteActive),
+        has_ac: hasAc,
+      };
+    });
 
     const payload: HeatPilotEvaluateRequest = {
-      home_state: settings.homeState,
+      home_state: effectiveHomeState,
       reference_room: {
         name: reference.getName(),
         temp_c: refTemp,
@@ -485,79 +603,165 @@ export class HeatPilotCoordinator {
       this.lastDecision = response;
       this.lastError = null;
 
-      await this.applyDecision(reference, response);
+      await this.applyDecision(reference, satelliteThermostats, response);
     } catch (err: unknown) {
       await this.handleEvaluationFailure(reference, settings, err);
     }
   }
 
+  private async resolveEffectiveHomeState(
+    settings: HeatPilotSettings,
+  ): Promise<'awake' | 'asleep' | 'away' | 'vacation'> {
+    if (settings.homeStateSource === 'manual') {
+      const normalized = normalizeHomeState(settings.homeState);
+      this.lastResolvedHomeState = normalized;
+      return normalized;
+    }
+
+    if (typeof this.deps.getUsersPresence === 'function') {
+      try {
+        const users = await this.deps.getUsersPresence();
+        const derived = deriveHomeStateFromUsers(users);
+        this.lastResolvedHomeState = derived;
+        return derived;
+      } catch (err) {
+        this.deps.logger.error('[HeatPilot] Failed to read Homey user presence; falling back:', err);
+      }
+    }
+
+    return this.lastResolvedHomeState;
+  }
+
   private async applyDecision(
     reference: VirtualThermostatDeviceContract,
+    satelliteThermostats: VirtualThermostatDeviceContract[],
     response: HeatPilotEvaluateResponse,
   ): Promise<void> {
+    const refId = reference.getThermostatId();
+    const satStatusMap = new Map<string, { mode: HeatPilotMode; reason: string }>();
+
+    // 1. Reference room (DUAL / OFF / Shadow)
+    let refMode: HeatPilotMode;
     if (response.dry_run) {
-      if (this.isDualActive()) {
+      if (this.getActiveAcIdsForThermostat(refId).length > 0) {
         this.deps.logger.log('[HeatPilot] Backend switched to Shadow Mode (dry_run=true); turning off active DUAL AC.');
-        await this.turnOffActiveDualDevices(reference);
+        await this.turnOffActiveAcForThermostat(refId);
       }
-      const shadowMode: HeatPilotMode = response.mode === 'DUAL' ? 'SHADOW_DUAL' : 'SHADOW_OFF';
-      await this.applyModeToThermostats(
-        reference,
-        shadowMode,
-        response.reason,
-        true,
-        response.blocking_room,
-      );
-      return;
+      refMode = response.mode === 'DUAL' ? 'SHADOW_DUAL' : 'SHADOW_OFF';
+    } else if (response.mode === 'DUAL') {
+      await this.applyAcHeatingForThermostat(reference, response.ac_target_c, response.ac_fan_mode ?? null);
+      refMode = 'DUAL';
+    } else {
+      if (this.getActiveAcIdsForThermostat(refId).length > 0) {
+        await this.turnOffActiveAcForThermostat(refId);
+      }
+      refMode = 'OFF';
     }
 
-    if (response.mode === 'DUAL') {
-      await this.applyDualHeating(reference, response);
-      await this.applyModeToThermostats(
-        reference,
-        'DUAL',
-        response.reason,
-        false,
-        response.blocking_room,
-      );
-      return;
+    // 2. AC-equipped satellite rooms (AC_ONLY / OFF / Shadow)
+    const decisions = Array.isArray(response.satellite_decisions) ? response.satellite_decisions : [];
+    for (const sat of satelliteThermostats) {
+      const satId = sat.getThermostatId();
+      const hasAc = this.getValidDualAcIds(sat).length > 0;
+      if (!hasAc) {
+        // Radiator-only satellite: ensure no stale AC/radiator setback remains
+        if (this.getActiveAcIdsForThermostat(satId).length > 0) {
+          await this.turnOffActiveAcForThermostat(satId);
+        }
+        await this.restoreLoweredRadiatorsForThermostat(satId);
+        satStatusMap.set(satId, { mode: 'DISABLED', reason: '' });
+        continue;
+      }
+
+      const decision = this.findSatelliteDecision(decisions, sat.getName());
+      if (response.dry_run) {
+        if (this.getActiveAcIdsForThermostat(satId).length > 0) {
+          await this.turnOffActiveAcForThermostat(satId);
+        }
+        await this.restoreLoweredRadiatorsForThermostat(satId);
+        const shadowSatMode: HeatPilotMode =
+          decision?.mode === 'AC_ONLY' ? 'SHADOW_AC_ONLY' : 'SHADOW_OFF';
+        satStatusMap.set(satId, {
+          mode: shadowSatMode,
+          reason: decision?.reason ?? response.reason,
+        });
+      } else if (decision && decision.ac_enabled && decision.mode === 'AC_ONLY') {
+        await this.applyAcHeatingForThermostat(sat, decision.ac_target_c, decision.ac_fan_mode ?? null);
+        await this.lowerRadiatorsForSatellite(sat);
+        satStatusMap.set(satId, {
+          mode: 'AC_ONLY',
+          reason: decision.reason,
+        });
+      } else {
+        if (this.getActiveAcIdsForThermostat(satId).length > 0) {
+          await this.turnOffActiveAcForThermostat(satId);
+        }
+        await this.restoreLoweredRadiatorsForThermostat(satId);
+        satStatusMap.set(satId, {
+          mode: 'OFF',
+          reason: decision?.reason ?? response.reason,
+        });
+      }
     }
 
-    // mode === 'OFF'
-    if (this.isDualActive()) {
-      await this.turnOffActiveDualDevices(reference);
-    }
-    await this.applyModeToThermostats(
-      reference,
-      'OFF',
+    // 3. Update capabilities across all thermostats
+    const allThermostats = this.deps.getThermostats();
+    await Promise.allSettled(
+      allThermostats.map((t) => {
+        const id = t.getThermostatId();
+        if (id === refId) {
+          return t.setHeatPilotStatus(refMode, response.reason);
+        }
+        const satStatus = satStatusMap.get(id);
+        if (satStatus) {
+          return t.setHeatPilotStatus(satStatus.mode, satStatus.reason);
+        }
+        return t.setHeatPilotStatus('DISABLED', '');
+      }),
+    );
+
+    await this.recordModeAndTrigger(
+      refMode,
       response.reason,
-      false,
+      response.dry_run,
       response.blocking_room,
     );
   }
 
-  private async applyDualHeating(
-    reference: VirtualThermostatDeviceContract,
-    response: HeatPilotEvaluateResponse,
-  ): Promise<void> {
-    const config = reference.getHeatPilotConfig();
-    const linkedCoolingIds = new Set(reference.getBindings().coolingDeviceIds);
-    const candidateIds = sanitizeDeviceIds(config.dualAcDeviceIds).filter((id) =>
-      linkedCoolingIds.has(id),
-    );
+  private findSatelliteDecision(
+    decisions: HeatPilotSatelliteDecision[],
+    roomName: string,
+  ): HeatPilotSatelliteDecision | undefined {
+    const exact = decisions.find((d) => d.name === roomName);
+    if (exact) return exact;
+    const lower = roomName.toLowerCase();
+    return decisions.find((d) => d.name.toLowerCase() === lower);
+  }
 
-    // If any previously active DUAL device was unchecked/unlinked, turn it off
-    const previouslyActive = this.getActiveDualDeviceIds();
+  private getValidDualAcIds(thermostat: VirtualThermostatDeviceContract): string[] {
+    const config = thermostat.getHeatPilotConfig();
+    const linkedCoolingIds = new Set(thermostat.getBindings().coolingDeviceIds);
+    return sanitizeDeviceIds(config.dualAcDeviceIds).filter((id) => linkedCoolingIds.has(id));
+  }
+
+  private async applyAcHeatingForThermostat(
+    thermostat: VirtualThermostatDeviceContract,
+    targetC: number | null,
+    responseFanMode: string | null,
+  ): Promise<void> {
+    const thermostatId = thermostat.getThermostatId();
+    const config = thermostat.getHeatPilotConfig();
+    const candidateIds = this.getValidDualAcIds(thermostat);
+
+    const previouslyActive = this.getActiveAcIdsForThermostat(thermostatId);
     const removedIds = previouslyActive.filter((id) => !candidateIds.includes(id));
-    if (removedIds.length > 0 && this.isDualActive()) {
+    if (removedIds.length > 0) {
       await this.turnOffDevices(removedIds);
     }
 
     if (candidateIds.length === 0) {
-      this.deps.logger.log('[HeatPilot] mode=DUAL but no valid DUAL AC devices are selected on reference thermostat.');
-      if (this.isDualActive()) {
-        this.setDualActive(false, []);
-      }
+      this.deps.logger.log(`[HeatPilot] No valid AC devices selected on "${thermostat.getName()}".`);
+      this.setActiveAcIdsForThermostat(thermostatId, []);
       return;
     }
 
@@ -567,7 +771,7 @@ export class HeatPilotCoordinator {
       try {
         const device = await this.deps.gateway.getDevice(deviceId);
         if (!device) {
-          this.deps.logger.error(`[HeatPilot] DUAL AC device ${deviceId} not found.`);
+          this.deps.logger.error(`[HeatPilot] AC device ${deviceId} not found.`);
           continue;
         }
 
@@ -602,12 +806,12 @@ export class HeatPilotCoordinator {
 
         // 2. Clamped target temperature
         if (
-          typeof response.ac_target_c === 'number' &&
-          Number.isFinite(response.ac_target_c) &&
+          typeof targetC === 'number' &&
+          Number.isFinite(targetC) &&
           device.capabilities.includes('target_temperature')
         ) {
           const clamped = clampTargetTemperature(
-            response.ac_target_c,
+            targetC,
             device.capabilitiesObj?.target_temperature,
           );
           const currentTarget = device.capabilitiesObj?.target_temperature?.value;
@@ -619,7 +823,7 @@ export class HeatPilotCoordinator {
 
         // 3. Optional quiet fan mode (best-effort; falls back to response.ac_fan_mode when fanCapability is set)
         const fanCap = config.fanCapability.trim();
-        const fanVal = config.fanQuietValue.trim() || (response.ac_fan_mode ?? '').trim();
+        const fanVal = config.fanQuietValue.trim() || (responseFanMode ?? '').trim();
         if (fanCap && fanVal && device.capabilities.includes(fanCap) && last.fan !== fanVal) {
           try {
             await this.deps.gateway.setCapabilityValue(deviceId, fanCap, fanVal);
@@ -643,13 +847,88 @@ export class HeatPilotCoordinator {
         this.lastAppliedAcState.set(deviceId, nextState);
         activatedIds.push(deviceId);
       } catch (err) {
-        this.deps.logger.error(`[HeatPilot] Failed to apply DUAL heating on device ${deviceId}:`, err);
+        this.deps.logger.error(`[HeatPilot] Failed to apply AC heating on device ${deviceId}:`, err);
       }
     }
 
-    if (activatedIds.length > 0) {
-      this.setDualActive(true, activatedIds);
+    this.setActiveAcIdsForThermostat(thermostatId, activatedIds);
+  }
+
+  /**
+   * Keep smart radiator valves low/closed (15.0 °C clamped) while a satellite room is heating in AC_ONLY.
+   */
+  private async lowerRadiatorsForSatellite(satellite: VirtualThermostatDeviceContract): Promise<void> {
+    const satId = satellite.getThermostatId();
+    const radiatorIds = sanitizeDeviceIds(satellite.getBindings().heatingDeviceIds);
+    if (radiatorIds.length === 0) return;
+
+    const loweredMap = this.getLoweredRadiatorsMap();
+    const alreadyLowered = new Set(loweredMap[satId] ?? []);
+    const nextLowered: string[] = [];
+
+    for (const deviceId of radiatorIds) {
+      try {
+        const device = await this.deps.gateway.getDevice(deviceId);
+        if (!device || !device.capabilities.includes('target_temperature')) continue;
+
+        const setback = clampTargetTemperature(
+          SATELLITE_RADIATOR_SETBACK_C,
+          device.capabilitiesObj?.target_temperature,
+        );
+        const currentTarget = device.capabilitiesObj?.target_temperature?.value;
+        if (!alreadyLowered.has(deviceId) || currentTarget !== setback) {
+          await this.deps.gateway.setCapabilityValue(deviceId, 'target_temperature', setback);
+        }
+        nextLowered.push(deviceId);
+      } catch (err) {
+        this.deps.logger.error(
+          `[HeatPilot] Failed to lower radiator ${deviceId} for AC_ONLY satellite "${satellite.getName()}":`,
+          err,
+        );
+      }
     }
+
+    if (nextLowered.length > 0) {
+      loweredMap[satId] = nextLowered;
+      this.saveLoweredRadiatorsMap(loweredMap);
+    }
+  }
+
+  /**
+   * Restore smart radiator valves back to the satellite thermostat's normal target_temperature
+   * when AC_ONLY ends (OFF, Shadow Mode, watchdog ERROR, or disable).
+   */
+  private async restoreLoweredRadiatorsForThermostat(thermostatId: string): Promise<void> {
+    const loweredMap = this.getLoweredRadiatorsMap();
+    const loweredIds = sanitizeDeviceIds(loweredMap[thermostatId]);
+    if (loweredIds.length === 0) return;
+
+    const thermostat = this.deps.getThermostats().find(
+      (t) => t.getThermostatId() === thermostatId,
+    );
+    const targetTemp = thermostat?.getCapabilityValue('target_temperature');
+
+    if (typeof targetTemp === 'number' && Number.isFinite(targetTemp)) {
+      for (const deviceId of loweredIds) {
+        try {
+          const device = await this.deps.gateway.getDevice(deviceId);
+          if (!device || !device.capabilities.includes('target_temperature')) continue;
+          const clamped = clampTargetTemperature(
+            targetTemp,
+            device.capabilitiesObj?.target_temperature,
+          );
+          await this.deps.gateway.setCapabilityValue(deviceId, 'target_temperature', clamped);
+        } catch (err) {
+          this.deps.logger.error(
+            `[HeatPilot] Failed to restore radiator ${deviceId} for thermostat ${thermostatId}:`,
+            err,
+          );
+        }
+      }
+    }
+
+    delete loweredMap[thermostatId];
+    this.saveLoweredRadiatorsMap(loweredMap);
   }
 
   private async handleEvaluationFailure(
@@ -673,12 +952,32 @@ export class HeatPilotCoordinator {
       this.deps.timers.now() - this.lastSuccessAt > maxSilenceMs;
 
     if (this.consecutiveFailures >= 2 || silentTooLong) {
-      if (this.isDualActive()) {
-        this.deps.logger.log('[HeatPilot] Watchdog triggered; turning off active DUAL AC devices.');
-        await this.turnOffActiveDualDevices(reference);
+      if (this.isAnyAcActive()) {
+        this.deps.logger.log('[HeatPilot] Watchdog triggered; turning off all active HeatPilot AC devices.');
+        await this.turnOffAllActiveDevicesAndRestoreRadiators();
       }
-      await this.applyModeToThermostats(reference, 'ERROR', reason, false, null);
+      await this.applyErrorToActiveThermostats(reference, reason);
     }
+  }
+
+  private async applyErrorToActiveThermostats(
+    reference: VirtualThermostatDeviceContract,
+    reason: string,
+  ): Promise<void> {
+    const refId = reference.getThermostatId();
+    const thermostats = this.deps.getThermostats();
+    await Promise.allSettled(
+      thermostats.map((t) => {
+        const id = t.getThermostatId();
+        const cfg = t.getHeatPilotConfig();
+        const isAcSatellite = cfg.role === 'satellite' && this.getValidDualAcIds(t).length > 0;
+        if (id === refId || isAcSatellite) {
+          return t.setHeatPilotStatus('ERROR', reason);
+        }
+        return t.setHeatPilotStatus('DISABLED', '');
+      }),
+    );
+    await this.recordModeAndTrigger('ERROR', reason, false, null);
   }
 
   private formatApiError(err: unknown): string {
@@ -696,18 +995,32 @@ export class HeatPilotCoordinator {
     return `${prefix} (${msg})`;
   }
 
-  private async turnOffActiveDualDevices(reference?: VirtualThermostatDeviceContract): Promise<void> {
-    const targetIds = new Set<string>(this.getActiveDualDeviceIds());
-    const ref = reference ?? this.getReferenceThermostats()[0];
-    if (ref) {
+  private async turnOffActiveAcForThermostat(thermostatId: string): Promise<void> {
+    const ids = this.getActiveAcIdsForThermostat(thermostatId);
+    if (ids.length > 0) {
+      await this.turnOffDevices(ids);
+    }
+    this.setActiveAcIdsForThermostat(thermostatId, []);
+  }
+
+  private async turnOffAllActiveDevicesAndRestoreRadiators(): Promise<void> {
+    const allIds = new Set<string>(this.getFlatActiveDeviceIds());
+    const ref = this.getReferenceThermostats()[0];
+    if (ref && this.isAnyAcActive()) {
       for (const id of ref.getHeatPilotConfig().dualAcDeviceIds) {
-        targetIds.add(id);
+        allIds.add(id);
       }
     }
 
-    await this.turnOffDevices(Array.from(targetIds));
+    await this.turnOffDevices(Array.from(allIds));
+
+    const loweredMap = this.getLoweredRadiatorsMap();
+    for (const thermostatId of Object.keys(loweredMap)) {
+      await this.restoreLoweredRadiatorsForThermostat(thermostatId);
+    }
+
     this.lastAppliedAcState.clear();
-    this.setDualActive(false, []);
+    this.clearAllActiveTracking();
   }
 
   private async turnOffDevices(deviceIds: string[]): Promise<void> {
@@ -718,7 +1031,7 @@ export class HeatPilotCoordinator {
           await this.deps.gateway.setCapabilityValue(deviceId, 'onoff', false);
         }
       } catch (err) {
-        this.deps.logger.error(`[HeatPilot] Failed to turn off DUAL AC device ${deviceId}:`, err);
+        this.deps.logger.error(`[HeatPilot] Failed to turn off AC device ${deviceId}:`, err);
       } finally {
         this.lastAppliedAcState.delete(deviceId);
       }
@@ -734,25 +1047,6 @@ export class HeatPilotCoordinator {
     const thermostats = this.deps.getThermostats();
     await Promise.allSettled(
       thermostats.map((t) => t.setHeatPilotStatus(mode, reason)),
-    );
-    await this.recordModeAndTrigger(mode, reason, dryRun, blockingRoom);
-  }
-
-  private async applyModeToThermostats(
-    reference: VirtualThermostatDeviceContract,
-    mode: HeatPilotMode,
-    reason: string,
-    dryRun: boolean,
-    blockingRoom: string | null,
-  ): Promise<void> {
-    const refId = reference.getThermostatId();
-    const thermostats = this.deps.getThermostats();
-    await Promise.allSettled(
-      thermostats.map((t) =>
-        t.getThermostatId() === refId
-          ? t.setHeatPilotStatus(mode, reason)
-          : t.setHeatPilotStatus('DISABLED', ''),
-      ),
     );
     await this.recordModeAndTrigger(mode, reason, dryRun, blockingRoom);
   }
@@ -785,17 +1079,135 @@ export class HeatPilotCoordinator {
     return this.deps.getThermostats().filter((t) => t.getHeatPilotConfig().role === 'reference');
   }
 
-  private isDualActive(): boolean {
-    return this.deps.settings.get(SETTING_HEATPILOT_DUAL_ACTIVE) === true;
+  private isAnyAcActive(): boolean {
+    if (this.deps.settings.get(SETTING_HEATPILOT_DUAL_ACTIVE) === true) {
+      return true;
+    }
+    const map = this.getActiveAcMap();
+    return Object.values(map).some((ids) => ids.length > 0);
   }
 
-  private getActiveDualDeviceIds(): string[] {
-    return sanitizeDeviceIds(this.deps.settings.get(SETTING_HEATPILOT_ACTIVE_DUAL_IDS));
+  private getFlatActiveDeviceIds(): string[] {
+    const combined = new Set<string>(
+      sanitizeDeviceIds(this.deps.settings.get(SETTING_HEATPILOT_ACTIVE_DUAL_IDS)),
+    );
+    for (const ids of Object.values(this.getActiveAcMap())) {
+      for (const id of ids) {
+        combined.add(id);
+      }
+    }
+    return Array.from(combined);
   }
 
-  private setDualActive(active: boolean, deviceIds: string[]): void {
-    this.deps.settings.set(SETTING_HEATPILOT_DUAL_ACTIVE, active);
-    this.deps.settings.set(SETTING_HEATPILOT_ACTIVE_DUAL_IDS, active ? sanitizeDeviceIds(deviceIds) : []);
+  private getActiveAcMap(): Record<string, string[]> {
+    const raw = this.deps.settings.get(SETTING_HEATPILOT_ACTIVE_AC_MAP);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      // Backward compatibility: migrate legacy flat active DUAL IDs to reference thermostat if present
+      const legacyActive = this.deps.settings.get(SETTING_HEATPILOT_DUAL_ACTIVE) === true;
+      const legacyIds = sanitizeDeviceIds(this.deps.settings.get(SETTING_HEATPILOT_ACTIVE_DUAL_IDS));
+      if (legacyActive && legacyIds.length > 0) {
+        const ref = this.getReferenceThermostats()[0];
+        if (ref) {
+          return { [ref.getThermostatId()]: legacyIds };
+        }
+      }
+      return {};
+    }
+    const result: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      const ids = sanitizeDeviceIds(v);
+      if (ids.length > 0) {
+        result[k] = ids;
+      }
+    }
+    return result;
+  }
+
+  private saveActiveAcMap(map: Record<string, string[]>): void {
+    const clean: Record<string, string[]> = {};
+    const flat: string[] = [];
+    for (const [k, v] of Object.entries(map)) {
+      const ids = sanitizeDeviceIds(v);
+      if (ids.length > 0) {
+        clean[k] = ids;
+        flat.push(...ids);
+      }
+    }
+    const uniqueFlat = sanitizeDeviceIds(flat);
+    this.deps.settings.set(SETTING_HEATPILOT_ACTIVE_AC_MAP, clean);
+    this.deps.settings.set(SETTING_HEATPILOT_DUAL_ACTIVE, uniqueFlat.length > 0);
+    this.deps.settings.set(SETTING_HEATPILOT_ACTIVE_DUAL_IDS, uniqueFlat);
+  }
+
+  private getActiveAcIdsForThermostat(thermostatId: string): string[] {
+    return this.getActiveAcMap()[thermostatId] ?? [];
+  }
+
+  private setActiveAcIdsForThermostat(thermostatId: string, deviceIds: string[]): void {
+    const map = this.getActiveAcMap();
+    const clean = sanitizeDeviceIds(deviceIds);
+    if (clean.length === 0) {
+      delete map[thermostatId];
+    } else {
+      map[thermostatId] = clean;
+    }
+    this.saveActiveAcMap(map);
+  }
+
+  private clearAllActiveTracking(): void {
+    this.deps.settings.set(SETTING_HEATPILOT_ACTIVE_AC_MAP, {});
+    this.deps.settings.set(SETTING_HEATPILOT_DUAL_ACTIVE, false);
+    this.deps.settings.set(SETTING_HEATPILOT_ACTIVE_DUAL_IDS, []);
+    this.deps.settings.set(SETTING_HEATPILOT_LOWERED_RADIATORS, {});
+  }
+
+  private getLoweredRadiatorsMap(): Record<string, string[]> {
+    const raw = this.deps.settings.get(SETTING_HEATPILOT_LOWERED_RADIATORS);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return {};
+    }
+    const result: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      const ids = sanitizeDeviceIds(v);
+      if (ids.length > 0) {
+        result[k] = ids;
+      }
+    }
+    return result;
+  }
+
+  private saveLoweredRadiatorsMap(map: Record<string, string[]>): void {
+    this.deps.settings.set(SETTING_HEATPILOT_LOWERED_RADIATORS, map);
+  }
+
+  private async ensureUserPresenceSubscription(): Promise<void> {
+    if (this.destroyed || this.userPresenceHandle) return;
+    if (typeof this.deps.subscribeToUserPresence !== 'function') return;
+
+    const handle = await this.deps.subscribeToUserPresence(() => {
+      if (this.destroyed) return;
+      if (this.getSettings().homeStateSource === 'auto') {
+        this.scheduleEvaluation();
+      }
+    });
+
+    if (!handle) return;
+    if (this.destroyed || this.getSettings().homeStateSource !== 'auto') {
+      handle.destroy();
+      return;
+    }
+    this.userPresenceHandle = handle;
+  }
+
+  private stopUserPresenceSubscription(): void {
+    if (this.userPresenceHandle) {
+      try {
+        this.userPresenceHandle.destroy();
+      } catch (err) {
+        this.deps.logger.error('[HeatPilot] Error destroying user presence subscription:', err);
+      }
+      this.userPresenceHandle = null;
+    }
   }
 
   private restartPollTimer(intervalMin: number): void {

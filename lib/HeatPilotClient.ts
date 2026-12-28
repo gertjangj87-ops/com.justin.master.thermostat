@@ -4,6 +4,7 @@ import {
   HeatPilotEvaluateResponse,
   HeatPilotHealthResponse,
   HeatPilotOverrideMode,
+  HeatPilotSatelliteDecision,
 } from './types';
 
 export const HEATPILOT_DEFAULT_URL = 'http://192.168.1.62:8090';
@@ -145,6 +146,30 @@ export class HeatPilotClient implements HeatPilotHttpClient {
       throw new HeatPilotApiError('Invalid evaluation response from HeatPilot.');
     }
 
+    const rawSatDecisions = Array.isArray(record.satellite_decisions)
+      ? record.satellite_decisions
+      : [];
+    const satellite_decisions: HeatPilotSatelliteDecision[] = [];
+    for (const entry of rawSatDecisions) {
+      if (!entry || typeof entry !== 'object') continue;
+      const item = entry as Record<string, unknown>;
+      if (typeof item.name !== 'string' || !item.name) continue;
+      if (item.mode !== 'AC_ONLY' && item.mode !== 'OFF') continue;
+      satellite_decisions.push({
+        name: item.name,
+        mode: item.mode,
+        raw_mode: typeof item.raw_mode === 'string' ? item.raw_mode : undefined,
+        dwell_held: typeof item.dwell_held === 'boolean' ? item.dwell_held : undefined,
+        reason_code: typeof item.reason_code === 'string' ? item.reason_code : undefined,
+        reason: typeof item.reason === 'string' ? item.reason : '',
+        ac_enabled: Boolean(item.ac_enabled),
+        ac_target_c: typeof item.ac_target_c === 'number' && Number.isFinite(item.ac_target_c)
+          ? item.ac_target_c
+          : null,
+        ac_fan_mode: typeof item.ac_fan_mode === 'string' ? item.ac_fan_mode : null,
+      });
+    }
+
     return {
       timestamp_utc: typeof record.timestamp_utc === 'string' ? record.timestamp_utc : new Date().toISOString(),
       dry_run: record.dry_run,
@@ -160,6 +185,7 @@ export class HeatPilotClient implements HeatPilotHttpClient {
       ac_target_offset_c: typeof record.ac_target_offset_c === 'number' ? record.ac_target_offset_c : undefined,
       ac_fan_mode: typeof record.ac_fan_mode === 'string' ? record.ac_fan_mode : null,
       blocking_room: typeof record.blocking_room === 'string' ? record.blocking_room : null,
+      satellite_decisions,
       economics: record.economics && typeof record.economics === 'object'
         ? (record.economics as Record<string, unknown>)
         : undefined,

@@ -174,6 +174,13 @@
                 }
               },
               {
+                "id": "AC_ONLY",
+                "label": {
+                  "en": "AC_ONLY",
+                  "nl": "AC_ONLY"
+                }
+              },
+              {
                 "id": "OFF",
                 "label": {
                   "en": "OFF",
@@ -185,6 +192,13 @@
                 "label": {
                   "en": "SHADOW_DUAL",
                   "nl": "SHADOW_DUAL"
+                }
+              },
+              {
+                "id": "SHADOW_AC_ONLY",
+                "label": {
+                  "en": "SHADOW_AC_ONLY",
+                  "nl": "SHADOW_AC_ONLY"
                 }
               },
               {
@@ -271,30 +285,37 @@
             },
             "values": [
               {
-                "id": "wakker",
+                "id": "auto",
                 "label": {
-                  "en": "Awake (wakker)",
+                  "en": "Automatic (Homey presence)",
+                  "nl": "Automatisch (Homey-aanwezigheid)"
+                }
+              },
+              {
+                "id": "awake",
+                "label": {
+                  "en": "Awake",
                   "nl": "Wakker"
                 }
               },
               {
-                "id": "slapen",
+                "id": "asleep",
                 "label": {
-                  "en": "Sleeping (slapen)",
+                  "en": "Asleep",
                   "nl": "Slapen"
                 }
               },
               {
-                "id": "afwezig",
+                "id": "away",
                 "label": {
-                  "en": "Away (afwezig)",
+                  "en": "Away",
                   "nl": "Afwezig"
                 }
               },
               {
-                "id": "vakantie",
+                "id": "vacation",
                 "label": {
-                  "en": "Vacation (vakantie)",
+                  "en": "Vacation",
                   "nl": "Vakantie"
                 }
               }

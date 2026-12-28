@@ -411,12 +411,20 @@
     </div>
 
     <div class="hp-field">
-      <label id="hpHomeStateLabel" for="hpHomeState">Home State</label>
+      <label id="hpHomeStateSourceLabel" for="hpHomeStateSource">Home State Source</label>
+      <select id="hpHomeStateSource">
+        <option value="auto">Automatic (Homey presence &amp; sleep)</option>
+        <option value="manual">Manual / Flow override</option>
+      </select>
+    </div>
+
+    <div class="hp-field" id="hpManualHomeStateWrap">
+      <label id="hpHomeStateLabel" for="hpHomeState">Manual Home State</label>
       <select id="hpHomeState">
-        <option value="wakker">Awake (wakker)</option>
-        <option value="slapen">Sleeping (slapen)</option>
-        <option value="afwezig">Away (afwezig)</option>
-        <option value="vakantie">Vacation (vakantie)</option>
+        <option value="awake">Awake</option>
+        <option value="asleep">Asleep</option>
+        <option value="away">Away</option>
+        <option value="vacation">Vacation</option>
       </select>
     </div>
 
@@ -455,14 +463,16 @@
             apiKey: '',
             timeoutMs: 5000,
             pollIntervalMin: 15,
-            homeState: 'wakker',
+            homeStateSource: 'auto',
+            homeState: 'awake',
           },
           status: {
             mode: 'DISABLED',
             reason: '',
             dryRun: null,
             blockingRoom: null,
-            homeState: 'wakker',
+            homeStateSource: 'auto',
+            homeState: 'awake',
             lastSuccessAt: null,
           },
         },
@@ -476,6 +486,8 @@
       var hpApiKeyEl = document.getElementById('hpApiKey');
       var hpTimeoutEl = document.getElementById('hpTimeoutMs');
       var hpPollEl = document.getElementById('hpPollInterval');
+      var hpHomeStateSourceEl = document.getElementById('hpHomeStateSource');
+      var hpManualHomeStateWrap = document.getElementById('hpManualHomeStateWrap');
       var hpHomeStateEl = document.getElementById('hpHomeState');
       var hpSaveBtn = document.getElementById('hpSaveBtn');
       var hpTestBtn = document.getElementById('hpTestBtn');
@@ -523,7 +535,10 @@
         document.getElementById('hpApiKeyLabel').textContent = t('heatpilot.apiKeyLabel', 'API Key (X-API-Key)');
         document.getElementById('hpPollLabel').textContent = t('heatpilot.pollIntervalLabel', 'Poll Interval (minutes, 5–60)');
         document.getElementById('hpTimeoutLabel').textContent = t('heatpilot.timeoutLabel', 'HTTP Timeout (ms, 1000–5000)');
-        document.getElementById('hpHomeStateLabel').textContent = t('heatpilot.homeStateLabel', 'Home State');
+        document.getElementById('hpHomeStateSourceLabel').textContent = t('heatpilot.homeStateSourceLabel', 'Home State Source');
+        hpHomeStateSourceEl.options[0].textContent = t('heatpilot.homeStateSourceAuto', 'Automatic (Homey presence & sleep)');
+        hpHomeStateSourceEl.options[1].textContent = t('heatpilot.homeStateSourceManual', 'Manual / Flow override');
+        document.getElementById('hpHomeStateLabel').textContent = t('heatpilot.homeStateLabel', 'Manual Home State');
         hpSaveBtn.textContent = t('heatpilot.saveSettings', 'Save HeatPilot Settings');
         hpTestBtn.textContent = t('heatpilot.testConnection', 'Test Connection');
         document.getElementById('hpStatusTitle').textContent = t('heatpilot.statusTitle', 'Live Status');
@@ -540,6 +555,10 @@
         hpFeedbackEl.className = 'hp-feedback ' + (isError ? 'err' : 'ok');
       }
 
+      function syncManualHomeStateVisibility() {
+        hpManualHomeStateWrap.style.display = hpHomeStateSourceEl.value === 'manual' ? 'block' : 'none';
+      }
+
       function renderHeatPilotSection() {
         var s = state.heatpilot.settings || {};
         var st = state.heatpilot.status || {};
@@ -548,7 +567,9 @@
         hpApiKeyEl.value = s.apiKey || '';
         hpTimeoutEl.value = String(s.timeoutMs || 5000);
         hpPollEl.value = String(s.pollIntervalMin || 15);
-        hpHomeStateEl.value = s.homeState || 'wakker';
+        hpHomeStateSourceEl.value = s.homeStateSource === 'manual' ? 'manual' : 'auto';
+        hpHomeStateEl.value = s.homeState || 'awake';
+        syncManualHomeStateVisibility();
 
         while (hpStatusGridEl.firstChild) {
           hpStatusGridEl.removeChild(hpStatusGridEl.firstChild);
@@ -559,12 +580,14 @@
           ? noneStr
           : (st.dryRun ? t('heatpilot.yes', 'Yes') : t('heatpilot.no', 'No'));
         var lastSuccessStr = st.lastSuccessAt ? new Date(st.lastSuccessAt).toLocaleString() : noneStr;
+        var resolvedState = st.homeState || 'awake';
+        var sourceBadge = (st.homeStateSource || s.homeStateSource || 'auto') === 'auto' ? ' (Auto)' : ' (Manual)';
         var rows = [
           [t('heatpilot.statusMode', 'Mode'), st.mode || 'DISABLED'],
           [t('heatpilot.statusReason', 'Reason'), st.reason || noneStr],
           [t('heatpilot.statusBlockingRoom', 'Blocking room'), st.blockingRoom || noneStr],
           [t('heatpilot.statusDryRun', 'Shadow Mode (dry_run)'), dryRunStr],
-          [t('heatpilot.statusHomeState', 'Home state'), t('heatpilot.homeStates.' + (st.homeState || 'wakker'), st.homeState || 'wakker')],
+          [t('heatpilot.statusHomeState', 'Home state'), t('heatpilot.homeStates.' + resolvedState, resolvedState) + sourceBadge],
           [t('heatpilot.statusLastSuccess', 'Last successful evaluation'), lastSuccessStr],
         ];
 
@@ -609,15 +632,21 @@
         roleField.appendChild(roleSelect);
         panel.appendChild(roleField);
 
-        // Reference-only section
+        // AC & fan section (relevant for both reference DUAL and AC-equipped satellite AC_ONLY)
         var refSection = document.createElement('div');
         var acLabel = document.createElement('div');
         acLabel.style.fontSize = '12px';
         acLabel.style.fontWeight = '600';
         acLabel.style.color = '#626E7C';
-        acLabel.style.marginBottom = '6px';
-        acLabel.textContent = t('heatpilot.dualAcLabel', 'DUAL Auxiliary Heating AC(s) (from linked Cooling devices)');
+        acLabel.style.marginBottom = '4px';
+        acLabel.textContent = t('heatpilot.dualAcLabel', 'HeatPilot Auxiliary Heating AC(s) (from linked Cooling devices)');
         refSection.appendChild(acLabel);
+
+        var satAcHint = document.createElement('div');
+        satAcHint.className = 'edit-meta';
+        satAcHint.style.marginBottom = '6px';
+        satAcHint.textContent = t('heatpilot.satelliteAcHint', 'On a satellite room, selecting an AC sets has_ac = true (independent AC_ONLY heating; never blocks the reference room). Leave unchecked for radiator-only guard rooms.');
+        refSection.appendChild(satAcHint);
 
         var coolingIds = (item.bindings && item.bindings.coolingDeviceIds) || [];
         if (coolingIds.length === 0) {
@@ -700,8 +729,11 @@
         panel.appendChild(satSection);
 
         function syncVisibility() {
-          refSection.style.display = roleSelect.value === 'reference' ? 'block' : 'none';
-          satSection.style.display = roleSelect.value === 'satellite' ? 'block' : 'none';
+          var isRef = roleSelect.value === 'reference';
+          var isSat = roleSelect.value === 'satellite';
+          refSection.style.display = (isRef || isSat) ? 'block' : 'none';
+          satAcHint.style.display = isSat ? 'block' : 'none';
+          satSection.style.display = isSat ? 'block' : 'none';
         }
         roleSelect.addEventListener('change', syncVisibility);
         syncVisibility();
@@ -1107,6 +1139,8 @@
         }
       });
 
+      hpHomeStateSourceEl.addEventListener('change', syncManualHomeStateVisibility);
+
       hpSaveBtn.addEventListener('click', function () {
         hpSaveBtn.disabled = true;
         hpSaveBtn.textContent = t('heatpilot.saving', 'Saving...');
@@ -1116,7 +1150,8 @@
           apiKey: hpApiKeyEl.value || '',
           timeoutMs: Number(hpTimeoutEl.value || 5000),
           pollIntervalMin: Number(hpPollEl.value || 15),
-          homeState: hpHomeStateEl.value || 'wakker',
+          homeStateSource: hpHomeStateSourceEl.value === 'manual' ? 'manual' : 'auto',
+          homeState: hpHomeStateEl.value || 'awake',
         };
         Homey.api('PUT', '/heatpilot/settings', payload, function (err) {
           hpSaveBtn.disabled = false;
