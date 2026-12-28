@@ -76,6 +76,8 @@ class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermost
       },
       getSeasonMode: () => this.getSeasonMode(),
       getThermostats: () => this.getVirtualThermostatDevices(),
+      getUsersPresence: () => this.homeyApiService.getUsersPresence(),
+      subscribeToUserPresence: (cb) => this.homeyApiService.subscribeToUserPresence(cb),
       onModeChanged: async (tokens) => {
         await this.heatPilotModeChangedTrigger.trigger(tokens);
       },
@@ -221,7 +223,7 @@ class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermost
     return this.heatPilot.updateSettings(partial);
   }
 
-  public async setHeatPilotHomeState(state: HeatPilotHomeState): Promise<HeatPilotHomeState> {
+  public async setHeatPilotHomeState(state: HeatPilotHomeState | 'auto'): Promise<HeatPilotHomeState> {
     return this.heatPilot.setHomeState(state);
   }
 
@@ -334,7 +336,7 @@ class SeasonalVirtualThermostatApp extends Homey.App implements SeasonalThermost
     });
 
     const hpSetHomeStateAction = this.homey.flow.getActionCard('heatpilot_set_home_state');
-    hpSetHomeStateAction.registerRunListener(async (args: { state?: HeatPilotHomeState }) => {
+    hpSetHomeStateAction.registerRunListener(async (args: { state?: HeatPilotHomeState | 'auto' }) => {
       if (!args.state) {
         throw new Error('Missing home state argument.');
       }

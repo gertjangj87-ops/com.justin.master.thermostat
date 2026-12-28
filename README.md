@@ -24,9 +24,10 @@ A Homey Apps SDK v3 TypeScript app (`com.venuspilot.master.thermostat`) that let
 ### HeatPilot-lite DUAL Auxiliary Heating (Optional)
 * Disabled by default (`heatpilot_enabled: false`) with **zero network calls** when off or in Summer mode.
 * Connects to a local **HeatPilot-lite** REST API (`GET /health`, `POST /api/v1/evaluate`, `POST /api/v1/override`) using Node.js built-in `fetch` with a configurable timeout (1000–5000 ms) and `X-API-Key` authentication.
+* **Automatic Homey Presence & Sleep:** By default (`homeStateSource: "auto"`), `home_state` is derived live from Homey's built-in user presence and sleep states (`awake`, `asleep`, `away`) via `api.users` (with optional manual/Flow override, e.g. `vacation`).
 * **Roles per Virtual Thermostat:**
   * `reference` (at most **one** thermostat enforced in both device settings and App Settings): sends room temperature/target and controls selected linked cooling AC(s) in `heat` mode at the lowered `ac_target_c` setpoint (plus optional quiet fan mode) without touching primary heating devices.
-  * `satellite`: reports room temperature, target, and active status as temperature guards.
+  * `satellite`: reports room temperature, target, active status, and `has_ac` (`false` for radiator-only guard rooms; `true` when one or more linked cooling ACs are selected for independent `AC_ONLY` heating, which never blocks the reference room, lowers smart radiator valves to 15 °C during `AC_ONLY`, and restores them on `OFF`/watchdog).
   * `none`: ignored by HeatPilot.
 * **Shadow Mode & Safety:**
   * Respects `dry_run: true` (`SHADOW_DUAL` / `SHADOW_OFF`) without sending physical AC commands.

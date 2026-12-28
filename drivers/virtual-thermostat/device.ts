@@ -132,7 +132,9 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
       : current.dualAcDeviceIds;
 
     const removedDualIds: string[] = [];
-    if (current.role === 'reference' && nextRole !== 'reference') {
+    if (current.role !== 'none' && nextRole === 'none') {
+      removedDualIds.push(...current.dualAcDeviceIds);
+    } else if (current.role === 'reference' && nextRole !== 'reference') {
       removedDualIds.push(...current.dualAcDeviceIds);
     } else {
       for (const id of current.dualAcDeviceIds) {
@@ -289,8 +291,8 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
     }
 
     if (
-      event.oldSettings.heatpilot_role === 'reference' &&
-      event.newSettings.heatpilot_role !== 'reference' &&
+      (event.oldSettings.heatpilot_role === 'reference' || event.oldSettings.heatpilot_role === 'satellite') &&
+      event.newSettings.heatpilot_role !== event.oldSettings.heatpilot_role &&
       typeof app.notifyDualDevicesRemoved === 'function'
     ) {
       await app.notifyDualDevicesRemoved(this.heatpilotDualAcDeviceIds);
@@ -391,9 +393,18 @@ class VirtualThermostatDevice extends Homey.Device implements VirtualThermostatD
         return;
       }
 
-      this.lastOutgoingTempDispatchMs = Date.now();
-      await app.controller.applyTargetTemperature(seasonMode, this.bindings, value);
-      this.lastOutgoingTempDispatchMs = Date.now();
+      // When this satellite room is actively heating in AC_ONLY mode, keep its smart radiator
+      // valve(s) lowered and let HeatPilot move the AC setpoint instead of opening the radiator.
+      const isAcOnlyActive =
+        seasonMode === 'heat' &&
+        this.getHeatPilotConfig().role === 'satellite' &&
+        this.getCapabilityValue('heatpilot_mode') === 'AC_ONLY';
+
+      if (!isAcOnlyActive) {
+        this.lastOutgoingTempDispatchMs = Date.now();
+        await app.controller.applyTargetTemperature(seasonMode, this.bindings, value);
+        this.lastOutgoingTempDispatchMs = Date.now();
+      }
 
       if (
         seasonMode === 'heat' &&
